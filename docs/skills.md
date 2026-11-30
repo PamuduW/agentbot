@@ -95,8 +95,32 @@ lock's `skillFolderHash`, recorded at install, is the receipt:
 
 Agentbot also prepares a few selected upstream skills in temporary copies
 before installation. `writing-skills` receives its Codex and Gemini support
-references; `github-actions`, `k8s` and `owasp` each receive their report-format
-reference. Their links point inside the installed skill. The excluded sibling
+references and preserves existing user work when tests were missed.
+`using-git-worktrees` uses external storage or local exclusions unless a commit
+was explicitly authorized. Its ignore check requires the selected directory;
+an ignored directory that was not selected cannot satisfy that check.
+The GitLab verification helper propagates failed
+lint status. Packaging accepts the known original helper with that fix applied
+or the reviewed upstream form that already preserves the failure status;
+missing or duplicate patch targets still stop preparation.
+Claudex Codex review commands disable native hooks.
+Known safety-script changes upstream stop preparation for review.
+The selected VibeWise `reset` bundles the pinned source's state-directory
+helper inside its own references and imports that local copy, so preview and
+confirmed reset work without installing the upstream Claude plugin.
+Superpowers plan workspaces reject linked storage and leave existing unmarked
+directories unclaimed. Their completion guidance retains scratch work unless
+cleanup was explicitly authorized; existing user content is never recursively
+deleted as part of finishing a plan.
+The DevOps golden-path example stops after failed clone or directory changes,
+preserves existing configuration, and prepares local files without creating a
+remote repository, staging changes, committing, or pushing. Those actions need
+separate task authorization. Archify preference guidance edits the canonical
+rules source through its renderer instead of a generated instruction adapter.
+Its adaptation accepts both the previously reviewed instructions and Archify
+3.3's mode-setting instructions, preserving each version's mode behavior.
+Unknown, duplicate or mixed instruction targets stop preparation for review.
+`github-actions`, `k8s` and `owasp` each receive their report-format reference. Their links point inside the installed skill. The excluded sibling
 policy entrypoints remain unselected.
 
 The selected `verify-citations` keeps its verification scripts but runs
@@ -109,8 +133,9 @@ repository, source revision, packaging version and input-file SHA-256 hashes.
 The install receipt covers the prepared content. The original checkout stays
 unchanged, and exact-revision restore applies the same preparation rules.
 The rules live in `src/skill_packaging.py`; review them when those upstream
-files change. The first-party source selects its four skills by name, so new
-upstream skills require a manifest decision.
+files change. Root-level and nested skill layouts are supported, and supporting
+script hashes are included in the packaging provenance. The first-party source
+selects its four skills by name, so new upstream skills require a manifest decision.
 
 A source may publish adaptations of another source's skills, listed in an
 `adaptations.yaml` at its root with the upstream repository, the skill's path
@@ -219,7 +244,15 @@ A hook matcher that names BoostGraph tools is a filter, not a server registratio
 
 ### Feature-flag policy
 
-`BOOST_FEATURE_POLICY` pins the 17 reviewed flags supported by Boost v0.16.6.
+`BOOST_FEATURE_POLICY` keeps 17 reviewed pins, including three compatibility
+pins for features retired by newer Boost releases. Boost v0.17.7 retired
+English abbreviation and shared CLI outputs; v0.17.10 retired agent-facing
+Secret Reduction. Their absence is expected from those stable versions onward.
+The pins remain enforced for older releases and whenever the runtime advertises
+them. Unknown versions and prereleases do not establish a retirement.
+Storage scrubbing remains in v0.17.10; it does not establish agent-facing
+redaction. See the [v0.17.7 release notes](https://github.com/jfrog/boost/releases/tag/v0.17.7)
+and [v0.17.10 release notes](https://github.com/jfrog/boost/releases/tag/v0.17.10).
 Status inspects `boost feature-flags` with remote fetching disabled. Doctor
 reports unknown runtime flags even before they appear in saved configuration,
 unsupported policy flags, and saved or effective values that differ from policy.
@@ -230,11 +263,11 @@ for that retired entry is preserved. No replacement format is enabled.
 
 | Flag | Policy | Why |
 |---|---|---|
-| `boost-agent-facing-redaction` | on | Scrubs secrets from what the agent sees; deliberately not retrievable |
+| `boost-agent-facing-redaction` | on (legacy) | Agent-facing Secret Reduction; retired in v0.17.10 |
 | `boost-auto-update` | off (fixed) | Dotfiles owns the binary and its version stamp |
 | `boost-claude-status-line` | off (fixed) | Agentbot owns the Claude status line |
 | `boost-cli-filtering` | off | Rewrites return allow decisions. Claude can bypass ordinary asks; current Codex approval behavior is separate. Raw shell output is not redacted |
-| `boost-english-abbreviation` | off | Lossy prose abbreviation, no gain here |
+| `boost-english-abbreviation` | off (legacy) | Lossy prose abbreviation; retired in v0.17.7 |
 | `boost-files-optimization` | on | Document and image reads, source untouched |
 | `boost-graph-integration` | off | BoostGraph rewrites files Agentbot owns |
 | `boost-html-article` | off | Discards markup the agent is reading |
@@ -245,7 +278,7 @@ for that retired entry is preserved. No replacement format is enabled.
 | `boost-mcp-filtering` | on | Host-specific replacement; Codex capture alone does not prove compression |
 | `boost-path-ignore` | off | Enables `[ignore] optimize` exclusion globs; none are needed yet |
 | `boost-pr-usage-comments` | off (fixed) | Outward-facing writes to GitHub PRs |
-| `boost-share-cli-outputs` | off (fixed) | Sends command output to JFrog |
+| `boost-share-cli-outputs` | off (fixed, legacy) | CLI-output sharing; retired in v0.17.7 |
 | `boost-target-version` | off (fixed) | Remote-chosen update target |
 
 Boost would otherwise refresh the remote defaults from JFrog whenever its flag
