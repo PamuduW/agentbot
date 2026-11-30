@@ -90,7 +90,7 @@
     {
       "name": "issue_read",
       "capability": "issues",
-      "descriptor_fingerprint": "sha256:38e705e358fc3b77b7f996626eb50e3afeef0873af2ae8a8ab9bdb48c0946855"
+      "descriptor_fingerprint": "sha256:747b55d375979656ded8796dbf624b6cd175068b731f4fa38a8f729693d2f68c"
     },
     {
       "name": "list_pull_requests",
@@ -127,13 +127,14 @@
     "Lockdown mode is not enabled because it can hide public contributor content and is not an authorization boundary."
   ],
   "descriptor_review": {
-    "reviewed_on": "2026-09-14",
-    "reason": "GitHub added an `icons` field to every tool descriptor, which changed all 18 fingerprints at once.",
+    "reviewed_on": "2026-11-30",
+    "reason": "GitHub added an optional planning-status object to the issue_read output schema; its other fields and the other 17 tool descriptors are unchanged.",
     "checked": [
-      "tool name set is identical to the frozen set (18 tools, no additions, no removals)",
-      "every tool still declares annotations.readOnlyHint = true",
-      "actions_run_trigger, run_workflow and an unknown name are refused before argument validation"
+      "Compared all 18 live SDK-normalized descriptors with the saved snapshot: only issue_read.outputSchema.properties.issue.properties.status was added.",
+      "The added nullable status object describes planning metadata (id, name and category); the issue_read input schema and read-only annotation are unchanged.",
+      "Tool names, input schemas and read-only annotations are unchanged. No endpoint, header, credential or permission configuration was changed.",
+      "The live gate reproduced a fingerprint mismatch while actions_run_trigger, run_workflow and an unknown name were refused before argument validation."
     ],
-    "limitation": "The contract stores fingerprints only, so the previous descriptor bodies were unavailable to diff. Acceptance rests on the checks above, not on a field-by-field comparison. A snapshot of the accepted descriptors is kept beside this file so the next drift can be diffed."
+    "limitation": "This review accepts the additive output schema, not a general assurance of upstream implementation behavior. Future descriptor changes still fail closed; the accepted snapshot is stored beside this contract."
   }
 }

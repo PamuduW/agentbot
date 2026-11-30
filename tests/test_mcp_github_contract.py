@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from src.mcp_catalog import load_mcp_catalog
+from src.mcp_contract import descriptor_fingerprint
 from src.mcp_render import parse_mcp_config, render_mcp_config
 
 EXPECTED_TOOLS = (
@@ -68,6 +69,26 @@ class GitHubMcpContractTests(unittest.TestCase):
         self.assertEqual(len(fingerprints), len(set(fingerprints)))
         for fingerprint in fingerprints:
             self.assertRegex(fingerprint, r"^sha256:[0-9a-f]{64}$")
+
+    def test_saved_descriptors_match_every_contract_pin(self) -> None:
+        contract = self.load_contract()
+        snapshot = json.loads(
+            (self.root / "mcp" / "contracts" / "github.descriptors.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        descriptors = snapshot["tools"]
+        self.assertCountEqual(
+            [tool["name"] for tool in contract["tools"]],
+            [tool["name"] for tool in descriptors],
+        )
+        self.assertEqual(
+            {tool["name"]: tool["descriptor_fingerprint"] for tool in contract["tools"]},
+            {tool["name"]: descriptor_fingerprint(tool) for tool in descriptors},
+        )
+        for tool in descriptors:
+            with self.subTest(tool=tool["name"]):
+                self.assertIs(tool["annotations"]["readOnlyHint"], True)
 
     def test_catalog_entry_matches_the_contract_and_is_admitted(self) -> None:
         contract = self.load_contract()
