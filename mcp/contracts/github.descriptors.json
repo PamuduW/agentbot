@@ -1,5 +1,5 @@
 {
-  "captured_on": "2026-10-11",
+  "captured_on": "2026-11-30",
   "tools": [
     {
       "annotations": {
@@ -4113,6 +4113,47 @@
                   "duplicate"
                 ],
                 "type": "string"
+              },
+              "status": {
+                "additionalProperties": false,
+                "description": "The issue's planning status, or null if it has none.",
+                "properties": {
+                  "category": {
+                    "enum": [
+                      "backlog",
+                      "planned",
+                      "started",
+                      "completed",
+                      "not_planned",
+                      "duplicate"
+                    ],
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "enum": [
+                      "Backlog",
+                      "Todo",
+                      "In progress",
+                      "In review",
+                      "Done",
+                      "Not planned",
+                      "Duplicate"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "category"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
               },
               "sub_issues_summary": {
                 "additionalProperties": false,
