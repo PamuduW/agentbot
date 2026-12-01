@@ -991,6 +991,11 @@ self-update, terminal presentation, secret scoping, and process adapters.
 Change canonical sources rather than rendered outputs, and keep Dotfiles-owned
 binary installation separate from Agentbot-owned integration.
 
+CI runs on pushes to `main` and `development` and pull requests targeting either
+branch. PR validation tests GitHub's merge result with read-only permissions.
+Scheduled and manual runs also include the slow lane and live MCP descriptor
+checks; PRs do not run the secret-dependent live check.
+
 Run the complete local gate before handing off a change:
 
 ```bash
