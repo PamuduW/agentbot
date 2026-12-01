@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -213,6 +214,19 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':30,'cached_inp
                     if "home" in row:
                         self.assertFalse(Path(row["home"]).exists())
 
+    def _assert_process_stopped(self, pid):
+        process = Path("/proc") / str(pid) / "stat"
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                state = process.read_text().rsplit(")", 1)[1].split()[0]
+            except FileNotFoundError:
+                return
+            if state == "Z":
+                return
+            self.assertLess(time.monotonic(), deadline, f"Process {pid} survived shutdown")
+            time.sleep(0.01)
+
     def test_timeout_stops_the_process_group(self):
         self.mode.write_text("timeout")
         with self.assertRaisesRegex(ValueError, "timed out"):
@@ -223,8 +237,26 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':30,'cached_inp
 
         for row in self.records():
             if "pid" in row:
-                process = Path("/proc") / str(row["pid"]) / "stat"
-                self.assertTrue(not process.exists() or process.read_text().split()[2] == "Z")
+                self._assert_process_stopped(row["pid"])
+
+    def test_process_shutdown_assertion_allows_pending_signal_delivery(self):
+        with (
+            mock.patch.object(
+                Path, "read_text", side_effect=["123 (fixture) R", "123 (fixture) Z"]
+            ),
+            mock.patch("time.sleep") as sleep,
+        ):
+            self._assert_process_stopped(123)
+        sleep.assert_called_once_with(0.01)
+
+    def test_process_shutdown_assertion_rejects_surviving_process(self):
+        with (
+            mock.patch.object(Path, "read_text", return_value="123 (fixture) S"),
+            mock.patch("time.monotonic", side_effect=[0, 0, 2]),
+            mock.patch("time.sleep"),
+        ):
+            with self.assertRaisesRegex(AssertionError, "Process 123 survived"):
+                self._assert_process_stopped(123)
 
     def test_interrupt_always_cleans_up_the_child_group(self):
         from src.boost_engine import _run
@@ -266,11 +298,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':30,'cached_inp
             self.assertIsNotNone(child_pid)
             supervisor.send_signal(signal.SIGTERM)
             supervisor.wait(timeout=3)
-            process = Path("/proc") / str(child_pid) / "stat"
-            self.assertTrue(
-                not process.exists() or process.read_text().split()[2] == "Z",
-                "Analysis child survived SIGTERM to its supervisor",
-            )
+            self._assert_process_stopped(child_pid)
         finally:
             if child_pid is not None:
                 try:
