@@ -99,6 +99,30 @@ _ARCHIFY_LEGACY_RULE = (
     "instructions. Removing the preference from its canonical source turns it off.",
 )
 
+_ARCHIFY_OFFER_RULE = (
+    (
+        "- Only when the user asks to switch modes, write or replace one `[archify explainer: "
+        "<mode>]` line in the current agent's global rules file (such as `~/.codex/AGENTS.md`, "
+        "`~/.claude/CLAUDE.md` or `~/.config/devin/AGENTS.md`) and name the file. Use `[archify "
+        "explainer: on-demand]` for “关闭 explainer 提示” or “only make pages when I ask”, `[archify "
+        "explainer: proactive]` for “以后复杂问答默认自动生成” or “auto-make explainer pages for complex "
+        "answers”, and `[archify explainer: always-on]` for “always make a page”. Deleting the "
+        "line restores `offer`. Never switch to `proactive` or `always-on` unasked."
+    ),
+    (
+        "- Only when the user asks to switch modes, write or replace one `[archify explainer: "
+        "<mode>]` line in the canonical user-authored rules source for the current agent and "
+        "name that source. Inspect ownership first: never edit a generated instruction adapter "
+        "directly. In an Agentbot-managed setup, edit the canonical source and use its "
+        "documented renderer. If the canonical source or write authorization is unavailable, "
+        "report the pending preference without changing instructions. Use `[archify explainer: "
+        "on-demand]` for “关闭 explainer 提示” or “only make pages when I ask”, `[archify explainer: "
+        "proactive]` for “以后复杂问答默认自动生成” or “auto-make explainer pages for complex answers”, and "
+        "`[archify explainer: always-on]` for “always make a page”. Deleting the line restores "
+        "`offer`. Never switch to `proactive` or `always-on` unasked."
+    ),
+)
+
 _FILE_EDITS = {
     ("obra/superpowers", "subagent-driven-development"): (
         ("scripts/sdd-workspace", _SDD_LEGACY,
@@ -287,10 +311,14 @@ def _prepare_skill(
                 raise ValueError(f"missing or unsafe skill support: {relative}")
             contents[relative] = text if relative == "SKILL.md" else support.read_text(encoding="utf-8")
             inputs[str(support.relative_to(checkout))] = sha256(support.read_bytes()).hexdigest()
-        if name == "archify" and _ARCHIFY_LEGACY_RULE[0] in contents[relative]:
-            if old in contents[relative]:
+        if name == "archify":
+            matches = [
+                rule for rule in ((old, new), _ARCHIFY_LEGACY_RULE, _ARCHIFY_OFFER_RULE)
+                if rule[0] in contents[relative]
+            ]
+            if len(matches) != 1:
                 raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
-            old, new = _ARCHIFY_LEGACY_RULE
+            old, new = matches[0]
         if contents[relative].count(old) != 1:
             raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
         contents[relative] = contents[relative].replace(old, new)

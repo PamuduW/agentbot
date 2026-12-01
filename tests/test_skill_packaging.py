@@ -488,6 +488,35 @@ git() {
                 ):
                     self.fail("duplicate or mixed instructions must not reach installation")
 
+    def test_archify_offer_mode_uses_canonical_rules_and_rejects_mixed_guidance(self):
+        instruction = "- Only when the user asks to switch modes, write or replace one `[archify explainer: <mode>]` line in the current agent's global rules file (such as `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` or `~/.config/devin/AGENTS.md`) and name the file. Use `[archify explainer: on-demand]` for “关闭 explainer 提示” or “only make pages when I ask”, `[archify explainer: proactive]` for “以后复杂问答默认自动生成” or “auto-make explainer pages for complex answers”, and `[archify explainer: always-on]` for “always make a page”. Deleting the line restores `offer`. Never switch to `proactive` or `always-on` unasked."
+        original = "---\nname: archify\n---\n# Modes\n" + instruction + "\n"
+        self.write("SKILL.md", original)
+        source = SkillSourceEntry(id="archify", repo="tt-a1i/archify", skills=["archify"])
+        with prepared_checkout(source, self.checkout, "a" * 40) as prepared:
+            text = (prepared / "SKILL.md").read_text()
+            self.assertIn("canonical user-authored rules source", text)
+            self.assertIn("never edit a generated instruction adapter directly", text)
+            self.assertIn("without changing instructions", text)
+            self.assertIn("Deleting the line restores `offer`", text)
+            self.assertIn("Never switch to `proactive` or `always-on` unasked", text)
+            provenance = json.loads((prepared / ".agentbot-packaging.json").read_text())
+            self.assertIn("SKILL.md", provenance["inputs"])
+        self.assertEqual(original, (self.checkout / "SKILL.md").read_text())
+        legacy = (
+            "to the global rules file of the current agent (such as `~/.claude/CLAUDE.md`, "
+            "`~/.codex/AGENTS.md` or `~/.config/devin/AGENTS.md`) and name the file; "
+            "deleting the line turns it off."
+        )
+        proactive = "- To change the mode, only when the user asks (“只在我要求时做页面”, “always make a page”), write or replace one `[archify explainer: <mode>]` line in the current agent's global rules file (such as `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` or `~/.config/devin/AGENTS.md`) and name the file, for example `[archify explainer: on-demand] Make Archify explainer pages only when I ask for one.`; deleting the line restores `proactive`. Never switch to `always-on` unasked."
+        for extra in (instruction, legacy, proactive):
+            with self.subTest(extra=extra):
+                self.write("SKILL.md", original + extra + "\n")
+                with self.assertRaisesRegex(ValueError, "safety support changed"), prepared_checkout(
+                    source, self.checkout, "a" * 40,
+                ):
+                    self.fail("duplicate or mixed instructions must not reach installation")
+
     def test_changed_archify_instruction_target_stops_before_install(self):
         self.write("SKILL.md", "---\nname: archify\n---\nIf accepted, edit global instruction files.\n")
         source = SkillSourceEntry(id="archify", repo="tt-a1i/archify", skills=["archify"])
