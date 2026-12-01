@@ -185,6 +185,13 @@ needs a Chrome: Dotfiles installs Chrome for Testing's headless shell and its
 the skill does not check GitHub for a newer release on every render. Agentbot
 installs only the skill; it is name-only in Claude.
 
+Packaging recognizes the reviewed legacy, proactive-default and offer-default
+preference instructions. It preserves each version's modes while directing
+persistent preference edits to the canonical user-authored rules source and
+its renderer. Unknown, repeated or mixed instruction variants stop installation
+for review. The offer-default wording was reviewed at upstream commit
+`3dccf81688933b5a019b2487c806ccf2c54e840b`.
+
 ## Opt-in review and learning sources
 
 Each lists only the skills that earned a place:
