@@ -149,13 +149,60 @@ class CommandRunnerTests(unittest.TestCase):
         from src.command_runner import CommandRunner
 
         readable = "agentbot-ordinary-value-31415"
-        with mock.patch.dict(os.environ, {"AGENTBOT_TEST_ORDINARY": readable}):
+        for key in ("AGENTBOT_TEST_ORDINARY", "TOKEN_BUDGET", "TOKENIZER_PATH"):
+            with self.subTest(key=key), mock.patch.dict(os.environ, {key: readable}, clear=True):
+                result = CommandRunner().run(
+                    [sys.executable, "-c", "import os,sys; print(os.environ[sys.argv[1]])", key],
+                    timeout_seconds=5,
+                )
+                self.assertEqual(f"{readable}\n", result.stdout)
+
+    def test_inherited_integration_and_provider_credentials_are_redacted(self) -> None:
+        from src.atlassian_token import KEYS
+        from src.command_runner import CommandRunner
+        from src.github_mcp_bridge import TOKEN_ENVIRONMENT
+        from src.gitlab_token import TOKEN_KEY
+
+        keys = {
+            TOKEN_ENVIRONMENT,
+            TOKEN_KEY,
+            *(key for key in KEYS if key.endswith("TOKEN")),
+            "GITHUB_TOKEN",
+            "GH_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "AWS_SECRET_ACCESS_KEY",
+        }
+        for key in sorted(keys):
+            for timed_out in (False, True):
+                with self.subTest(key=key, timed_out=timed_out):
+                    canary = "fake-credential-value-for-regression"
+                    script = (
+                        "import os,sys,time; value=os.environ[sys.argv[1]]; "
+                        "print(value,flush=True); print(value,file=sys.stderr,flush=True); "
+                        + ("time.sleep(2)" if timed_out else "raise SystemExit(7)")
+                    )
+                    with mock.patch.dict(os.environ, {key: canary}, clear=True):
+                        result = CommandRunner().run(
+                            [sys.executable, "-c", script, key],
+                            timeout_seconds=0.2 if timed_out else 5,
+                        )
+                    self.assertEqual(timed_out, result.timed_out)
+                    self.assertEqual("[redacted]\n", result.stdout)
+                    self.assertEqual("[redacted]\n", result.stderr)
+                    self.assertNotIn(canary, result.detail())
+                    self.assertNotIn(canary, repr(result))
+
+    def test_short_inherited_credential_is_redacted_but_empty_is_ignored(self) -> None:
+        from src.command_runner import CommandRunner
+
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "abc", "GH_TOKEN": ""}, clear=True):
             result = CommandRunner().run(
-                [sys.executable, "-c", "import os; print(os.environ['AGENTBOT_TEST_ORDINARY'])"],
+                [sys.executable, "-c", "import os; print(os.environ['OPENAI_API_KEY'])"],
                 timeout_seconds=5,
             )
-
-        self.assertEqual(f"{readable}\n", result.stdout)
+        self.assertEqual("[redacted]\n", result.stdout)
 
     def test_cwd_is_honored_and_argv_is_never_shell_parsed(self) -> None:
         from src.command_runner import CommandRunner

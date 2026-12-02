@@ -46,6 +46,10 @@ delete this plan's workspace (`rm -rf <workspace>`) — the git history is
 the record now. Sibling directories belong to other plans; leave them
 alone.'''
 
+INLINE_FINISH = '''When the final review is clean and its fixes are committed, delete this
+plan's workspace directory — the git history is the record now. Sibling
+directories belong to other plans; leave them alone.'''
+
 SDD_LEGACY = """# plan's parent-directory name, then a counter. A workspace with no marker
 # predates the marker scheme and is adopted for the current plan so in-flight
 # workspaces keep resolving — which means the first collision on such a
@@ -145,6 +149,44 @@ class SkillPackagingTests(unittest.TestCase):
         provenance = json.loads((skill / ".agentbot-packaging.json").read_text())
         self.assertEqual("obra/superpowers", provenance["upstream"])
         self.assertEqual("a" * 40, provenance["revision"])
+
+    def inline_fixture(self):
+        original = (
+            "---\nname: executing-plans\n---\n"
+            "Read the per-platform guidance in `../using-superpowers/references/`.\n"
+            + "Final review clean: delete this plan's workspace\n" * 3
+            + INLINE_FINISH
+        )
+        self.write("skills/executing-plans/SKILL.md", original)
+        return original
+
+    def test_executing_plans_directory_reference_is_self_contained(self):
+        original = self.inline_fixture()
+        for name in ("codex-tools.md", "gemini-tools.md"):
+            self.write(f"skills/using-superpowers/references/{name}", f"# {name}\n")
+        self.write("skills/using-superpowers/SKILL.md", "# Excluded meta-policy\n")
+
+        installed = self.install("obra/superpowers", ["executing-plans"])
+        skill = installed / "executing-plans"
+        self.assertIn("`references/`", (skill / "SKILL.md").read_text())
+        self.assertNotIn("../using-superpowers/", (skill / "SKILL.md").read_text())
+        self.assertFalse((installed / "using-superpowers").exists())
+        provenance = json.loads((skill / ".agentbot-packaging.json").read_text())
+        for name in ("codex-tools.md", "gemini-tools.md"):
+            self.assertEqual(f"# {name}\n", (skill / "references" / name).read_text())
+            self.assertIn(f"skills/using-superpowers/references/{name}", provenance["inputs"])
+        self.assertEqual(original, (self.checkout / "skills/executing-plans/SKILL.md").read_text())
+        self.assertEqual(
+            _skill_folder_hash(skill),
+            json.loads(self.lock.read_text())["skills"]["executing-plans"]["skillFolderHash"],
+        )
+
+    def test_executing_plans_missing_platform_guidance_stops_installation(self):
+        self.inline_fixture()
+        self.write("skills/using-superpowers/references/codex-tools.md", "# Codex\n")
+        with self.assertRaisesRegex(ValueError, "gemini-tools.md"):
+            self.install("obra/superpowers", ["executing-plans"])
+        self.assertFalse(self.lock.exists())
 
     def test_packaged_skill_safety_preserves_source_and_provenance(self):
         originals = {

@@ -8,7 +8,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _ANSI_ESCAPE = re.compile(r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-_SENSITIVE_ENVIRONMENT_KEYS = ("GITHUB_TOKEN",)
+_SENSITIVE_ENVIRONMENT_KEY = re.compile(
+    r"(?:^|_)(?:TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|APIKEY|ACCESS_KEY(?:_ID)?|PRIVATE_KEY|AUTHORIZATION)$",
+    re.IGNORECASE,
+)
 
 
 def _text(value: str | bytes | None) -> str:
@@ -31,9 +34,9 @@ def _redaction_values(
     values = {value for value in redact_values if value}
     if env is None:
         values.update(
-            os.environ[key]
-            for key in _SENSITIVE_ENVIRONMENT_KEYS
-            if os.environ.get(key) and len(os.environ[key]) >= 4
+            value
+            for key, value in os.environ.items()
+            if value and _SENSITIVE_ENVIRONMENT_KEY.search(key)
         )
     else:
         values.update(value for value in env.values() if len(value) >= 4)
