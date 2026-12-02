@@ -42,6 +42,10 @@ src/lifecycle.py  src/mcp_service.py
   relay in the menu, so they look the same from a terminal, through a pipe, and
   inside `dotfiles full-update`.
 - `src/diagnostics.py` produces the shared Status and Doctor snapshot.
+- `src/command_runner.py` captures subprocess results and masks inherited
+  environment values whose names end in credential fields such as `TOKEN`,
+  `API_KEY`, `PASSWORD` or `SECRET`. Explicit environments mask all nontrivial
+  values. Captured stdout, stderr and formatted diagnostics share that redaction.
 - `src/setup_review.py` runs `agentbot setup-review`: it resolves the chosen
   agent CLI from its Dotfiles location, syncs the installed checkouts, fills
   the versioned prompts in `review/`, runs the CLI read-only, and files the

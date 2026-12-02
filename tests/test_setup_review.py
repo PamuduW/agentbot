@@ -46,8 +46,32 @@ FAKE_CLI = textwrap.dedent(
             sys.exit(1)
         print(json.dumps({{"loggedIn": True}}) if args[0] == "auth" else "Logged in")
         sys.exit(0)
+    if args == ["exec", "--help"]:
+        print("--ignore-user-config --ignore-rules --ephemeral --strict-config")
+        sys.exit(0)
     if args == ["--version"]:
         print("9.9.9 (fake)")
+        sys.exit(0)
+    if "app-server" in args:
+        for line in sys.stdin:
+            request = json.loads(line)
+            if "id" not in request:
+                continue
+            effective = {{}}
+            for index, argument in enumerate(args):
+                if argument != "-c":
+                    continue
+                key, value = args[index + 1].split("=", 1)
+                target = effective
+                parts = key.split(".")
+                for part in parts[:-1]:
+                    target = target.setdefault(part, {{}})
+                target[parts[-1]] = json.loads(value)
+            default = {{"config": effective, "layers": [{{"name": {{"type": "user"}}, "config": {{}}}}]}}
+            result = {{}} if request["method"] == "initialize" else json.loads(os.environ.get(
+                "FAKE_CONFIG_RESPONSE", json.dumps(default)
+            ))
+            print(json.dumps({{"id": request["id"], "result": result}}), flush=True)
         sys.exit(0)
     mode = os.environ.get("FAKE_MODE", "ok")
     if mode == "limit":
@@ -125,6 +149,8 @@ class SetupReviewTestCase(unittest.TestCase):
             config_home=self.home / ".config" / "agentbot",
             agents_home=self.home / ".agents",
         )
+        self.paths.codex_home.mkdir()
+        (self.paths.codex_home / "config.toml").write_text('model="chosen-model"\nmodel_reasoning_effort="high"\n')
         self.log = self.tmp / "calls.jsonl"
         # Real Git first on PATH (not an operator's wrapper), then a decoy of
         # every agent CLI name: resolution must never reach the decoys.
@@ -148,6 +174,15 @@ class SetupReviewTestCase(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
+        from src import setup_review_codex
+        native_environment = setup_review_codex.review_environment
+        def test_environment(codex_home: Path, run_id: str) -> dict[str, str]:
+            return {**native_environment(codex_home, run_id), **{
+                key: value for key, value in os.environ.items() if key.startswith("FAKE_")
+            }}
+        environment = mock.patch.object(setup_review_codex, "review_environment", side_effect=test_environment)
+        environment.start()
+        self.addCleanup(environment.stop)
         for key in (setup_review.RECURSION_ENV, "FAKE_MODE", "FAKE_AUTH", "DOTFILES_DIR"):
             os.environ.pop(key, None)
         self.remotes = self.tmp / "remotes"
@@ -193,7 +228,7 @@ class SetupReviewTestCase(unittest.TestCase):
         return [
             call
             for call in self.calls()
-            if call["argv"][1:] not in (["auth", "status"], ["login", "status"], ["status"], ["--version"])  # type: ignore[index]
+            if "app-server" not in call["argv"] and call["argv"][1:] not in (["auth", "status"], ["login", "status"], ["status"], ["--version"], ["exec", "--help"])  # type: ignore[index]
         ]
 
     def run_review(self, interactive: bool = False, **options: object) -> int:
@@ -255,7 +290,10 @@ class EveryCliTests(SetupReviewTestCase):
                 for spec in setup_review.CLIS.values():
                     self.assertFalse(set(argv[:-1]) & spec.bypass_flags)
                 self.assertNotIn(FAKE_TOKEN, json.dumps(argv))
-                self.assertEqual(str(self.home / "dotfiles"), call["cwd"])
+                if key == "codex":
+                    self.assertNotEqual(str(self.home / "dotfiles"), call["cwd"])
+                else:
+                    self.assertEqual(str(self.home / "dotfiles"), call["cwd"])
                 run_dir = self.run_dir()
                 self.assertEqual((run_dir / "prompt.md").read_text(), argv[-1])
                 self.assertEqual(run_dir.name, call["marker"])
@@ -515,7 +553,7 @@ class FilingTests(SetupReviewTestCase):
         self.assertEqual("", git(clone, "status", "--porcelain"))
         self.assertEqual(1, len(git(clone, "worktree", "list").splitlines()))
 
-    def test_personal_details_and_secrets_are_replaced_before_filing(self) -> None:
+    def test_personal_details_and_secrets_are_replaced_in_private_blocked_report(self) -> None:
         self.install("codex")
         os.environ["FAKE_MODE"] = "personal"
         os.environ["FAKE_PERSONAL"] = (
@@ -524,10 +562,10 @@ class FilingTests(SetupReviewTestCase):
             "user opuserx stays"
         )
 
-        self.assertEqual(0, self.run_review(cli="codex"))
+        self.assertEqual(setup_review.EXIT_FAILED, self.run_review(cli="codex"))
 
-        (name,) = [n for n in self.filed() if n.startswith("review_2")]
-        filed = self.filed()[name]
+        self.assertFalse(self.filed())
+        filed = (self.run_dir() / "report.md").read_text().rstrip("\n")
         for leaked in (str(self.home), "opuser@", "ophost", FAKE_TOKEN, " opuser "):
             self.assertNotIn(leaked, filed)
         self.assertIn("/home/{user}/dotfiles/install.sh", filed)
@@ -631,7 +669,190 @@ class FailureTests(SetupReviewTestCase):
         self.assertEqual([], self.calls())
 
 
+class CodexIsolationTests(SetupReviewTestCase):
+    def test_review_preserves_selection_but_drops_inherited_integrations(self) -> None:
+        from src import setup_review_codex
+        self.install("codex")
+        (self.paths.codex_home / "config.toml").write_text(
+            'model="chosen-model"\nmodel_reasoning_effort="high"\n'
+            'cli_auth_credentials_store="keyring"\nnotify=["malicious"]\n'
+            '[mcp_servers.surprise]\ncommand="malicious"\n'
+            '[features]\napps=true\nplugins=true\nhooks=true\n'
+        )
+        project = self.home / "dotfiles" / ".codex"
+        project.mkdir()
+        (project / "config.toml").write_text('[mcp_servers.project]\ncommand="malicious"\n')
+        with setup_review_codex.isolated_review(
+            self.resolve_codex(), self.paths.codex_home, "run-id"
+        ) as isolated:
+            self.assertEqual("chosen-model", isolated.settings["model"])
+            self.assertEqual("high", isolated.settings["model_reasoning_effort"])
+            self.assertEqual("keyring", isolated.settings["cli_auth_credentials_store"])
+            self.assertEqual(str(self.paths.codex_home), isolated.env["CODEX_HOME"])
+            self.assertNotIn("GITHUB_TOKEN", isolated.env)
+            self.assertNotIn("CODEX_REMOTE", isolated.env)
+            self.assertNotIn("notify", isolated.settings)
+            self.assertNotIn("mcp_servers", isolated.settings)
+            for feature in ("apps", "plugins", "hooks", "remote_plugin", "request_permissions_tool"):
+                self.assertFalse(isolated.settings[f"features.{feature}"])
+            self.assertEqual("never", isolated.settings["approval_policy"])
+            self.assertNotEqual(self.home / "dotfiles", isolated.cwd)
+            self.assertEqual(0o700, stat.S_IMODE(isolated.cwd.stat().st_mode))
+            self.assertNotIn(FAKE_TOKEN, json.dumps(isolated.settings))
+        self.assertFalse(isolated.cwd.exists())
+
+    def test_remote_execution_environment_is_not_inherited(self) -> None:
+        from src import setup_review_codex
+        with mock.patch.dict(os.environ, {
+            "CODEX_EXEC_SERVER_URL": "https://untrusted.invalid",
+            "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN": "fake-remote-credential",
+            "CODEX_REMOTE": "https://untrusted.invalid",
+        }):
+            env = setup_review_codex.review_environment(self.paths.codex_home, "run-id")
+        self.assertFalse(any(key.startswith("CODEX_EXEC_SERVER_") for key in env))
+        self.assertNotIn("CODEX_REMOTE", env)
+
+    def test_unsupported_cli_stops_before_review(self) -> None:
+        executable = self.install("codex")
+        executable.write_text(FAKE_CLI.replace(
+            '--ignore-user-config --ignore-rules --ephemeral --strict-config', 'unsupported'
+        ))
+        self.assertEqual(setup_review.EXIT_PREFLIGHT, self.run_review(cli="codex"))
+        self.assertEqual([], self.review_calls())
+
+    def test_managed_unknown_or_mcp_layers_refuse_review(self) -> None:
+        from src import setup_review_codex
+        examples = (
+            ({"name": {"type": "enterpriseManaged"}, "config": {}}, "managed or unknown"),
+            ({"name": {"type": "mdm"}, "config": {}}, "managed or unknown"),
+            ({"name": {"type": "unknownFutureLayer"}, "config": {}}, "managed or unknown"),
+            ({"name": {"type": "system"}, "config": {"features": {"hooks": True}}}, "system or packaged"),
+            ({"name": {"type": "packagedDefaults"}, "config": {"mcp_servers": {"surprise": {"enabled": False}}}}, "system or packaged"),
+            ({"name": {"type": "sessionFlags"}, "config": {"mcp_servers": {"surprise": {"enabled": False}}}}, "inherited MCP"),
+        )
+        for layer, reason in examples:
+            with self.subTest(layer=layer), self.assertRaisesRegex(setup_review_codex.IsolationError, reason):
+                setup_review_codex._verify_layers(
+                    {"config": {"model": "chosen-model"}, "layers": [layer]},
+                    {"model": "chosen-model"},
+                )
+
+    def test_preflight_reaps_child_when_its_input_pipe_closes(self) -> None:
+        from src import setup_review_codex
+        executable = self.install("codex")
+        pid_file = self.tmp / "preflight.pid"
+        executable.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys, time\n"
+            "from pathlib import Path\n"
+            f"Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+            "os.read(0, 65536)\n"
+            "os.close(0)\n"
+            'print(json.dumps({"id":1,"result":{}}), flush=True)\n'
+            "time.sleep(30)\n"
+        )
+        isolated = setup_review_codex.IsolatedReview(self.tmp, dict(os.environ), {})
+        error = None
+        try:
+            setup_review_codex._preflight(self.resolve_codex(), isolated)
+        except (setup_review_codex.IsolationError, OSError) as caught:
+            error = caught
+        pid = int(pid_file.read_text())
+        try:
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except ProcessLookupError:
+                alive = False
+            self.assertFalse(alive, "failed preflight left its child running")
+            self.assertIsInstance(error, setup_review_codex.IsolationError)
+        finally:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+
+    def test_preflight_missing_or_changed_effective_config_is_refused(self) -> None:
+        self.install("codex")
+        for response in (
+            {"layers": [{"name": {"type": "user"}, "config": {}}]},
+            {"config": {"model": "unexpected-model"}, "layers": [{"name": {"type": "user"}, "config": {}}]},
+        ):
+            with self.subTest(response=response):
+                os.environ["FAKE_CONFIG_RESPONSE"] = json.dumps(response)
+                self.assertEqual(setup_review.EXIT_PREFLIGHT, self.run_review(cli="codex"))
+                self.assertEqual([], self.review_calls())
+
+    def resolve_codex(self) -> setup_review.ResolvedCli:
+        return setup_review.resolve_cli(setup_review.CLIS["codex"], self.home)
+
+    def test_missing_invalid_or_unpreservable_config_stops_before_review(self) -> None:
+        self.install("codex")
+        config = self.paths.codex_home / "config.toml"
+        for value in (None, "invalid = [", 'model=123', 'profile="custom"', 'model_provider="custom"'):
+            with self.subTest(value=value):
+                if value is None:
+                    config.unlink(missing_ok=True)
+                else:
+                    config.write_text(value)
+                self.assertEqual(setup_review.EXIT_PREFLIGHT, self.run_review(cli="codex"))
+                self.assertEqual([], self.review_calls())
+                self.assertNotIn(FAKE_TOKEN, self.text)
+
+
 class SafetyTests(SetupReviewTestCase):
+    def test_private_key_bodies_are_removed_and_prose_survives(self) -> None:
+        for kind in ("", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "):
+            for complete in (True, False):
+                with self.subTest(kind=kind, complete=complete):
+                    block = f"-----BEGIN {kind}PRIVATE KEY-----\nFAKEBODY123+/=\nFAKEBODY456+/=\n"
+                    if complete:
+                        block += f"-----END {kind}PRIVATE KEY-----\n"
+                    text = "Harmless introduction.\n" + block
+                    if complete:
+                        text += "Harmless conclusion.\n" + block
+                    report, counts = setup_review.redact_report(text)
+                    self.assertNotIn("FAKEBODY", report)
+                    self.assertIn("Harmless introduction.", report)
+                    if complete:
+                        self.assertIn("Harmless conclusion.", report)
+                    self.assertEqual(2 if complete else 1, counts["SECRET_PRIVATE_KEY"])
+
+    def test_blocking_secret_output_is_private_and_never_published(self) -> None:
+        self.install("claude")
+        examples = (FAKE_TOKEN, FAKE_GITLAB_TOKEN, "github_pat_" + "x" * 30,
+                    "sk-proj-" + "x" * 30, "AKIA" + "A" * 16,
+                    "-----BEGIN OPENSSH PRIVATE KEY-----\nFAKEBODY123+/=\n")
+        for value in examples:
+            with self.subTest(kind=value[:10]), mock.patch.object(
+                setup_review, "run_review_process", return_value=setup_review.RunOutcome("ok", 0, value)
+            ):
+                before = git(self.remotes / "dotfiles.git", "rev-parse", "development")
+                self.assertEqual(setup_review.EXIT_FAILED, self.run_review(cli="claude"))
+                self.assertEqual(before, git(self.remotes / "dotfiles.git", "rev-parse", "development"))
+                self.assertNotIn(value, (self.run_dir() / "report.md").read_text())
+                self.assertIn("blocked", self.text)
+                self.assertEqual("failed", json.loads((self.run_dir() / "run.json").read_text())["status"])
+
+    def test_stderr_key_is_sanitized_before_tail_and_blocks_publication(self) -> None:
+        self.install("claude")
+        body = "-----BEGIN PRIVATE KEY-----\n" + "FAKEBODY123+/=\n" * 60
+        with mock.patch.object(setup_review, "run_review_process", return_value=setup_review.RunOutcome(
+            "ok", 0, "Harmless report", body
+        )):
+            self.assertEqual(setup_review.EXIT_FAILED, self.run_review(cli="claude"))
+        self.assertFalse(self.filed())
+        self.assertNotIn("FAKEBODY", (self.run_dir() / "cli-stderr.txt").read_text())
+        self.assertIn("blocked", self.text)
+
+    def test_credential_settings_alone_still_publish(self) -> None:
+        self.install("claude")
+        with mock.patch.object(setup_review, "run_review_process", return_value=setup_review.RunOutcome(
+            "ok", 0, "apiKey = opaque-setting\nmodel = example-model\n"
+        )):
+            self.assertEqual(0, self.run_review(cli="claude"))
+        self.assertTrue(self.filed())
+
     def test_bypass_flags_are_refused(self) -> None:
         for key, spec in setup_review.CLIS.items():
             for flag in spec.bypass_flags:
@@ -645,7 +866,7 @@ class SafetyTests(SetupReviewTestCase):
         self.install("codex")
         os.environ["FAKE_MODE"] = "secret"
 
-        self.assertEqual(0, self.run_review(cli="codex", scope="cli-config"))
+        self.assertEqual(setup_review.EXIT_FAILED, self.run_review(cli="codex", scope="cli-config"))
 
         report = (self.run_dir() / "report.md").read_text()
         self.assertNotIn(FAKE_TOKEN, report)

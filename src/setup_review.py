@@ -759,6 +759,21 @@ def child_env(run_id: str) -> dict[str, str]:
     return {**os.environ, RECURSION_ENV: run_id}
 
 
+def _run_isolated_review(
+    cli: ResolvedCli, argv: list[str], *, cwd: Path, codex_home: Path,
+    run_id: str, timeout_seconds: int,
+) -> RunOutcome:
+    if cli.spec.key != "codex":
+        return run_review_process(argv, cwd=cwd, env=child_env(run_id), timeout_seconds=timeout_seconds)
+    from .setup_review_codex import isolated_review
+
+    with isolated_review(cli, codex_home, run_id) as isolated:
+        argv[argv.index("exec") + 1:argv.index("exec") + 1] = isolated.arguments
+        return run_review_process(
+            argv, cwd=isolated.cwd, env=isolated.env, timeout_seconds=timeout_seconds,
+        )
+
+
 # --- Running ------------------------------------------------------------------
 
 
@@ -859,12 +874,21 @@ def _credential_key(key: str) -> bool:
     return bool(_SECRET_NAME.search(leaf)) or leaf.lower() in _CREDENTIAL_KEYS
 
 
+_PRIVATE_KEY_BLOCK = re.compile(
+    r"-----BEGIN (?P<kind>(?:[A-Z0-9]+ )*PRIVATE KEY)-----"
+    r".*?(?:-----END (?P=kind)-----|(?=-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----)|\Z)",
+    re.DOTALL,
+)
+_BLOCKING_SECRET_RULES = frozenset(rule.id for rule in SECRET_RULES if rule.severity == "block")
+
+
 def redact_report(text: str) -> tuple[str, dict[str, int]]:
     """Mask secret-shaped values and refuse credential-shaped settings.
 
     Returns the cleaned text and a count per rule; never the matched values.
     """
-    counts: dict[str, int] = {}
+    text, keys = _PRIVATE_KEY_BLOCK.subn("[redacted:SECRET_PRIVATE_KEY]", text)
+    counts: dict[str, int] = {"SECRET_PRIVATE_KEY": keys} if keys else {}
     for rule in SECRET_RULES:
         text, found = rule.pattern.subn(f"[redacted:{rule.id}]", text)
         if found:
@@ -1041,6 +1065,9 @@ def write_report(
     body, counts = redact_report(outcome.stdout)
     body, personal = depersonalise(body, identity)
     counts = {**counts, **personal}
+    stderr_clean, stderr_counts = redact_report(outcome.stderr)
+    if outcome.status == "ok" and (_BLOCKING_SECRET_RULES & (counts.keys() | stderr_counts.keys())):
+        outcome.status = "failed"
     report = run.run_dir / "report.md"
     header = [
         f"<!-- agentbot setup-review {PROMPT_VERSION} run {run.run_id} -->",
@@ -1051,7 +1078,7 @@ def write_report(
     text = "\n".join(header) + body
     _write_private(report, text)
     _write_private(run.run_dir / "prompt.md", run.prompt)
-    stderr_tail, stderr_counts = redact_report("\n".join(outcome.stderr.splitlines()[-40:]))
+    stderr_tail = "\n".join(stderr_clean.splitlines()[-40:])
     stderr_tail, _ = depersonalise(stderr_tail, identity)
     if stderr_tail.strip():
         _write_private(run.run_dir / "cli-stderr.txt", stderr_tail + "\n")
@@ -1201,7 +1228,17 @@ def run(
         f"  Reviewing with {cli.spec.label} ({options.scope}, read-only, "
         f"up to {options.timeout_minutes} min). Ctrl-C cancels."
     )
-    outcome = run_review_process(argv, cwd=cwd, env=child_env(run_id), timeout_seconds=timeout_seconds)
+    from .setup_review_codex import IsolationError
+
+    try:
+        outcome = _run_isolated_review(
+            cli, argv, cwd=cwd, codex_home=paths.codex_home,
+            run_id=run_id, timeout_seconds=timeout_seconds,
+        )
+    except (IsolationError, OSError) as error:
+        out(f"  [err] Codex review isolation failed: {error}. Nothing was run.")
+        return EXIT_PREFLIGHT
+
     report, counts, text = write_report(
         review, outcome, started=started, finished=now(), version=version,
         timeout_seconds=timeout_seconds, identity=identity,
@@ -1211,6 +1248,9 @@ def run(
         out(f"  [info] replaced in the report: {summary}")
 
     if outcome.status != "ok":
+        if outcome.returncode == 0:
+            out(f"  [err] publication blocked by secret findings; sanitized private report: {report}")
+            return EXIT_FAILED
         return _report_failure(cli, outcome, report, options.timeout_minutes, out)
     if not outcome.stdout.strip():
         out(f"  [err] {cli.spec.label} finished but printed no report. Run folder: {run_dir}")

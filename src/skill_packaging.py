@@ -18,7 +18,10 @@ from .skills_sources import SkillSourceEntry
 _SUPPORT: dict[str, dict[str, tuple[str, ...]]] = {
     "obra/superpowers": {
         "subagent-driven-development": (),
-        "executing-plans": (),
+        "executing-plans": (
+            "../using-superpowers/references/codex-tools.md",
+            "../using-superpowers/references/gemini-tools.md",
+        ),
         "using-git-worktrees": (),
         "writing-skills": (
             "../using-superpowers/references/codex-tools.md",
@@ -258,9 +261,11 @@ def _prepare_skill(
 ) -> None:
     name = skill_name_from_file(original)
     text = original.read_text(encoding="utf-8")
+    reference_text = text
     inputs = {str(original.relative_to(checkout)): sha256(original.read_bytes()).hexdigest()}
     for reference in _SUPPORT[source.repo or ""][name]:
-        if reference not in text:
+        directory_reference = f"`{Path(reference).parent.as_posix()}/`"
+        if reference not in reference_text and directory_reference not in reference_text:
             continue
         support = (original.parent / reference).resolve()
         if not support.is_relative_to(checkout.resolve()) or not support.is_file():
@@ -269,6 +274,7 @@ def _prepare_skill(
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(support, destination)
         text = text.replace(reference, f"references/{support.name}")
+        text = text.replace(directory_reference, "`references/`")
         inputs[str(support.relative_to(checkout.resolve()))] = sha256(support.read_bytes()).hexdigest()
     if name == "verify-citations":
         text = re.sub(

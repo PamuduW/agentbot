@@ -36,19 +36,36 @@ one place. Run it every few weeks.
    status check, dirty, ahead or diverged clone stops the review (exit 4)
    and is left alone, the same rule `dotfiles fu` follows. The memory vault is read through
    `agentbot memory status` only; nothing runs Git in it.
-4. **Review, read-only, from `~/dotfiles`.** The agent runs without a terminal
-   in its read-only mode, with its own default model and effort:
+4. **Review, read-only.** The agent runs without a terminal with its selected
+   model and effort. Claude and Cursor start from `~/dotfiles`; Codex starts
+   from a fresh private directory and reads the absolute source paths in the prompt:
 
    | CLI | Review command |
    |---|---|
    | Claude Code | `claude -p --permission-mode plan --add-dir … --allowedTools WebSearch WebFetch -- PROMPT` |
-   | Codex | `codex --search exec --sandbox read-only --skip-git-repo-check -- PROMPT` |
+   | Codex | `codex --search exec --ignore-user-config --ignore-rules --ephemeral --strict-config -c … --sandbox read-only --skip-git-repo-check -- PROMPT` |
    | Cursor CLI | `cursor-agent -p --mode plan --trust --output-format text --add-dir … -- PROMPT` |
    | Antigravity | Disabled: no enforceable read-only boundary |
 
    Cursor's `--trust` answers its workspace-trust question for the Dotfiles
    checkout alone; it is not the `--force`/`--yolo` permission bypass. No CLI
-   is ever given a flag that skips its permission prompts.
+   receives a sandbox bypass. Codex uses `approval_policy="never"`, which
+   refuses escalation and returns sandbox failures to the model.
+
+   Codex preserves the selected model, effort, service tier and native auth
+   store through an allowlist of user settings. It ignores user config and
+   execpolicy rules, disables apps, plugins, hooks and subagents, and removes
+   inherited remote execution settings from its environment. Missing or invalid
+   config, a selected profile or custom provider, unsupported isolation flags,
+   or local system/project configuration stops the review (exit 4). Native
+   credentials stay in `CODEX_HOME`; Agentbot does not copy them.
+   Before starting the review, a native app-server `initialize` and `config/read`
+   exchange checks the effective settings and configuration layer sources. It
+   starts no thread and invokes no model or MCP tool. Managed enterprise, MDM,
+   unknown, or nonempty system/package layers are unsupported and stop the run.
+   User-layer MCP entries are ignored by the later review; MCP entries from any
+   other source are refused. Missing metadata, altered settings, failed access,
+   or a preflight timeout also stops the run.
 5. **Clean the report.** Anything matching the memory vault's secret rules is
    masked, a credential-shaped setting is refused, and personal details are
    replaced: the home folder becomes `/home/{user}`, the user name `{user}`,
@@ -58,7 +75,13 @@ one place. Run it every few weeks.
    so credentials are never resent to a redirect destination. The recognised
    prefixes follow [GitLab's token overview](https://docs.gitlab.com/security/tokens/);
    custom token prefixes and unprefixed secrets cannot be identified reliably
-   from prose alone.
+   from prose alone. Complete private-key blocks lose their entire bodies.
+   A truncated block is conservatively removed through the next key header or
+   the end of the output. Standard error is sanitized before its tail is kept.
+   Any blocking secret finding in either output stream prevents publication,
+   records a failed run and returns exit 1. The sanitized private report stays
+   available for inspection. Credential-shaped settings alone keep the existing
+   masking behavior and do not block publication.
 6. **File it.** Agentbot, not the agent, commits
    `reviews/review_<YYYYMMDD_HHMMSS>_<scope>.md` and a line
    `- review_….md - created` in `reviews/review_log.md` to Dotfiles'

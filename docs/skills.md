@@ -94,8 +94,11 @@ lock's `skillFolderHash`, recorded at install, is the receipt:
 ## Adapted skills
 
 Agentbot also prepares a few selected upstream skills in temporary copies
-before installation. `writing-skills` receives its Codex and Gemini support
-references and preserves existing user work when tests were missed.
+before installation. `writing-skills` and `executing-plans` receive their Codex
+and Gemini support references inside the installed skill. Directory references
+point to that local copy; the sibling meta-policy remains excluded. Missing
+referenced files stop installation. `writing-skills` preserves existing user
+work when tests were missed.
 `using-git-worktrees` uses external storage or local exclusions unless a commit
 was explicitly authorized. Its ignore check requires the selected directory;
 an ignored directory that was not selected cannot satisfy that check.
