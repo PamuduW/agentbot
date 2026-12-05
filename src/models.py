@@ -38,6 +38,8 @@ class DiagnosticsSnapshot:
     prune_candidate_count: int = 0
     mcp_catalog_count: int = 0
     mcp_managed_count: int = 0
+    agentbot_checkout: dict[str, str | None] = field(default_factory=dict)
+    shared_checkout: dict[str, str | int | None] | None = None
 
 
 @dataclass(frozen=True)

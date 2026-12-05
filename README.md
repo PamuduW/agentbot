@@ -87,6 +87,12 @@ agentbot boost status             # inspect configured hooks, captures, and runt
 agentbot boost analyze SUMMARY.md # preview one selected summary; --yes uses Codex quota
 ```
 
+`agentbot status --json` reports the local Agentbot checkout in `agentbot_checkout`
+and the resolved dotfiles-shared checkout in `shared_checkout`. Both include the
+absolute root and full Git revision. The shared entry also includes its numeric
+`contract`. A missing revision or unavailable shared checkout is reported as
+`null`. These identities come from the installed files and local Git refs.
+
 For Boost privacy controls, capture limits and manual Engine analysis, see
 [Boost integration](docs/skills.md#manual-engine-analysis).
 
@@ -291,10 +297,11 @@ private folder, so the check reads exactly the bytes the commit will hold:
 a change that adds a validation error, or takes a project past its record
 limit, is refused, and on replay it becomes a preserved conflict instead.
 Errors already in the vault do not block unrelated work; only new ones do.
-Before an operation changes any file it is journaled, and before HEAD moves
-it is queued. So after a crash or a killed process, the next memory command
-puts back the files of a write that was never acknowledged, replays a
-queued one on the next sync, and adopts one whose commit already landed. Each project write carries
+New operations and replays apply their changes in a private worktree. A normal
+write enters the queue before the live checkout changes. If a process stops,
+the next writer adopts an operation that reached HEAD or a later sync replays
+the queued payload. An editor save during preparation survives a refusal.
+Each project write carries
 its project's registry ID, and replay refuses it if that folder now belongs
 to another project. Superseding marks
 the replaced record in the same operation, all or nothing, and only within
@@ -320,12 +327,23 @@ Interrupted project registration retains a private intent so a retry can finish
 without creating a second project or replacing its existing identity record.
 Conflict inspection also shows proposed bytes from queued operations that were
 interrupted before a commit existed.
-Replay runs in a private worktree. The final Git checkout refuses to overwrite
-conflicting manual edits, including saves after the last cleanliness check.
+Publication compares each affected path's raw bytes, file type and Git
+executable bit with the recorded revision. Recovery uses the same comparison
+before adopting a completed patch. Publication disables automatic line-ending
+conversion. It pauses if the patch changes a `.gitattributes` file or Git
+reports any `text`, `crlf`, `eol`, `filter`, `ident` or
+`working-tree-encoding` attribute on an affected path, including an explicit
+unset such as `-text`. Git's repository, per-clone and global attribute rules
+all count. Unrelated staged entries carry forward. If a
+checkout stops partway and the files match neither the original nor the target,
+Agentbot keeps the checkout journal and reports a conflict. Preserve manual
+edits separately, restore the affected files to the original revision recorded
+as `head` in `.git/agentbot-memory/checkout.json`, then retry the sync.
 An interrupted checkout is recovered under the writer lock; recall stays
 unavailable until recovery finishes. Keep other Git commands out of the vault
-during sync. An editor writing after Git has checked a path can still race that
-path's filesystem update; the writer lock coordinates Agentbot processes only.
+during sync. An editor writing between the final preimage comparison and the
+filesystem update can still race publication. The writer lock coordinates
+Agentbot processes only.
 `agentbot memory sync` syncs now;
 `--status` shows the mode, pending operations, open conflicts, and last sync;
 `--mode manual` stops automatic pushing and fetching (writes are still
@@ -408,7 +426,14 @@ including a dirty or invalid vault.
 pre-commit and pre-push hooks, which run `memory validate` before Git proceeds:
 pre-commit with `--staged`, so it judges exactly the staged bytes the commit
 will record (the check the sync engine applies to its own commits), and
-pre-push over the whole tree. Every `agentbot update` (and so `dotfiles
+pre-push with `--outgoing`, which validates today's tree and scans the outgoing
+commits named by Git on standard input. A deleted branch sends no commits. A
+new branch is checked through its full local ancestry. Historical Markdown is
+secret-scanned under the current scanner scope, regardless of its schema.
+The scan refuses malformed updates, incomplete history, and work beyond its
+limits (64 refs, 256 commits, 4,096 distinct Markdown blobs, 16 MiB of tree
+listings, 32 MiB of blob data, and a 30-second history scan). Findings identify
+the commit and rule without including the matched value. Every `agentbot update` (and so `dotfiles
 full-update`) installs the hooks when they are absent and replaces an outdated
 Agentbot hook, so a new release of the checks needs no manual step. Only hooks
 carrying the `agentbot-memory-hook` marker are written or removed;

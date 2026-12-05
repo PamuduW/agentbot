@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import stat
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +49,34 @@ class _DiagnosticsFacts:
     mcp_issues: tuple[DoctorIssue, ...]
 
 
+def _revision(root: Path) -> str | None:
+    if not (root / ".git").exists():
+        return None
+    # Hooks export repository-local paths even when their child runs Git with -C.
+    selectors = {
+        "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE",
+    }
+    env = {key: value for key, value in os.environ.items() if key not in selectors}
+    try:
+        result = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
+                                capture_output=True, check=False, text=True, timeout=5, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _shared_identity(root: Path) -> dict[str, str | int | None] | None:
+    from .shared_paths import SharedCheckoutError, shared_root
+
+    try:
+        shared = shared_root(root)
+        contract = int((shared / "CONTRACT").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError, SharedCheckoutError):
+        return None
+    return {"root": str(shared), "revision": _revision(shared), "contract": contract}
+
+
 class Diagnostics:
     def __init__(self, paths: AgentbotPaths) -> None:
         self.paths = paths
@@ -63,6 +93,8 @@ class Diagnostics:
 
         return DiagnosticsSnapshot(
             installed_skills=installed_skills,
+            agentbot_checkout={"root": str(self.paths.root.resolve()), "revision": _revision(self.paths.root)},
+            shared_checkout=_shared_identity(self.paths.root),
             enabled_sources=facts.enabled_sources,
             global_agents_exists=self.paths.global_agents.exists(),
             skills_sources_exists=self.paths.skills_sources_file.exists(),

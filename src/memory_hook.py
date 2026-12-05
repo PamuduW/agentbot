@@ -1,10 +1,9 @@
 """The owned pre-commit and pre-push hooks that scan the vault before Git acts.
 
 The vault is private, so no hosted secret scanning sits behind it; these hooks
-are its only scan before a commit or push. They run ``memory validate`` over
-the working tree, which covers every tracked, unignored, and draft Markdown
-file. They do not scan ``.obsidian/``: plugin settings such as
-``plugins/*/data.json`` are committed and unscanned.
+are its local guard. The commit hook checks the staged index. The push hook
+validates the current tree and scans Markdown in the proposed commit history.
+Both use the vault scanner's scope and exclude ``.obsidian/``.
 
 A hook is Agentbot's only when it carries MARKER. Any other file at a hook path
 is left alone and reported. The hooks directory is Git's effective one
@@ -46,10 +45,11 @@ if [ ! -x {installer} ]; then
 fi
 unset AGENTBOT_MEMORY_ROOT
 # A commit is checked as Git will record it, the staged index; a push checks
-# the whole tree.
+# the whole tree and the commits Git describes on stdin.
 case "$(basename "$0")" in
 pre-commit) scope=--staged ;;
-*) scope= ;;
+pre-push) scope=--outgoing ;;
+*) exit 1 ;;
 esac
 # A hook runs inside a commit or push: it must never start a memory sync.
 AGENTBOT_MEMORY_NO_SYNC=1 AGENTBOT_MEMORY_DIR="$root" exec {installer} memory validate $scope

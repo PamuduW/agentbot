@@ -6,6 +6,8 @@ Each test drives the engine on real Git clones from the M1 fleet.
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -104,6 +106,191 @@ class LockTests(SafetyTestCase):
 
 
 class ManualEditRaceTests(SafetyTestCase):
+    def test_crlf_save_immediately_before_git_apply_check_survives(self) -> None:
+        git(self.a, "config", "core.autocrlf", "input")
+        path = self.a / at("hot", "lessons/l0.md")
+        manual = path.read_bytes().replace(b"\n", b"\r\n")
+        head = self.fleet.head(self.a)
+        real_git = sync._git
+
+        def save(root, *args, **kwargs):
+            if root == self.a and "apply" in args and "--check" in args:
+                path.write_bytes(manual)
+            return real_git(root, *args, **kwargs)
+
+        with patch.object(sync, "_git", side_effect=save), self.assertRaises(MemoryVaultError):
+            self.put(self.a, "hot", "lessons/l0.md", "agent")
+        self.assertEqual(manual, path.read_bytes())
+        self.assertEqual(head, self.fleet.head(self.a))
+        self.assertEqual([], sync.pending(self.a))
+
+    def test_publication_preserves_raw_preimage_with_text_attributes(self) -> None:
+        git(self.a, "config", "core.autocrlf", "false")
+        path = self.a / at("hot", "lessons/l0.md")
+        original = path.read_bytes()
+        manual = original.replace(b"\n", b"\r\n")
+        recover = sync._recover_checkout
+
+        def save(root):
+            if (sync._state(root) / "checkout.json").exists():
+                path.write_bytes(manual)
+            return recover(root)
+
+        global_attrs = Path(self._tmp.name) / "global-attributes"
+        git(self.a, "config", "core.attributesFile", str(global_attrs))
+        for attrs in (global_attrs, self.a / ".git/info/attributes", self.a / ".gitattributes"):
+            with self.subTest(attrs=attrs):
+                attrs.write_text("*.md text\n")
+                if attrs.name == ".gitattributes":
+                    git(self.a, "add", "--", ".gitattributes")
+                    git(self.a, "commit", "-qm", "Markdown attributes")
+                head = self.fleet.head(self.a)
+                with patch.object(sync, "_recover_checkout", side_effect=save):
+                    with self.assertRaises(MemoryVaultError):
+                        self.put(self.a, "hot", "lessons/l0.md", "agent")
+                self.assertEqual(manual, path.read_bytes())
+                self.assertEqual(head, self.fleet.head(self.a))
+                self.assertEqual([], sync.pending(self.a))
+                path.write_bytes(original)
+                attrs.unlink()
+
+    def test_publication_preserves_manual_executable_mode(self) -> None:
+        git(self.a, "config", "core.filemode", "false")
+        path = self.a / at("hot", "lessons/l0.md")
+        original = path.read_bytes()
+        real_git = sync._git
+
+        def chmod_after_check(root, *args, **kwargs):
+            result = real_git(root, *args, **kwargs)
+            if root == self.a and "apply" in args and "--check" in args:
+                path.chmod(0o755)
+            return result
+
+        with patch.object(sync, "_git", side_effect=chmod_after_check):
+            with self.assertRaises(MemoryVaultError):
+                self.put(self.a, "hot", "lessons/l0.md", "agent")
+        self.assertTrue(path.stat().st_mode & 0o100)
+        self.assertEqual(original, path.read_bytes())
+        self.assertEqual([], sync.pending(self.a))
+        self.assertFalse((sync._state(self.a) / "checkout.json").exists())
+
+    def test_conversion_attributes_pause_only_affected_paths(self) -> None:
+        attrs = self.a / ".git/info/attributes"
+        rel = at("hot", "lessons/l0.md")
+        original = (self.a / rel).read_bytes()
+        for attribute in ("text", "-text", "crlf", "eol=lf", "filter=custom", "ident",
+                          "working-tree-encoding=UTF-8"):
+            with self.subTest(attribute=attribute):
+                attrs.write_text(f"{rel} {attribute}\n")
+                with self.assertRaisesRegex(MemoryVaultError, "attributes"):
+                    self.put(self.a, "hot", "lessons/l0.md", "agent")
+                self.assertEqual(original, (self.a / rel).read_bytes())
+                self.assertEqual([], sync.pending(self.a))
+        other = at("hot", "lessons/l1.md")
+        op = self.put(self.a, "hot", "lessons/l1.md", "permitted")
+        self.assertEqual(record(other, "permitted"), (self.a / other).read_bytes())
+        self.assertEqual(self.fleet.head(self.a), op.commit)
+
+    def test_manual_update_before_apply_survives_refusal_and_sync(self) -> None:
+        rel = at("hot", "lessons/l0.md")
+        manual = record(rel, "editor before apply")
+        before = self.fleet.head(self.a)
+        apply = sync._apply
+
+        def save_then_apply(root, op):
+            (self.a / rel).write_bytes(manual)
+            return apply(root, op)
+
+        with patch.object(sync, "_apply", side_effect=save_then_apply):
+            with self.assertRaises(MemoryVaultError):
+                self.put(self.a, "hot", "lessons/l0.md", "agent")
+        self.assertEqual(manual, (self.a / rel).read_bytes())
+        self.assertEqual(before, self.fleet.head(self.a))
+        self.assertEqual([], sync.pending(self.a))
+        with self.assertRaises(MemoryVaultError):
+            sync.sync(self.a)
+        self.assertEqual(manual, (self.a / rel).read_bytes())
+
+    def test_editor_before_stage_cannot_change_receipt_or_lose_save(self) -> None:
+        rel = at("hot", "lessons/l0.md")
+        manual = record(rel, "editor before stage")
+        wanted = record(rel, "requested change")
+        stage = sync._stage
+
+        def save_then_stage(root, op):
+            (self.a / rel).write_bytes(manual)
+            return stage(root, op)
+
+        with patch.object(sync, "_stage", side_effect=save_then_stage):
+            try:
+                op = sync.put_project(self.a, "hot", "lessons/l0.md", wanted)
+            except MemoryVaultError:
+                self.assertEqual([], sync.pending(self.a))
+            else:
+                self.assertEqual(wanted, git(self.a, "show", f"{op.commit}:{rel}").encode())
+        with self.assertRaises(MemoryVaultError):
+            sync.sync(self.a)
+        self.assertEqual(manual, (self.a / rel).read_bytes())
+
+    def test_failed_multifile_validation_preserves_manual_create_and_delete(self) -> None:
+        created, removed = at("hot", "lessons/new.md"), at("hot", "lessons/l0.md")
+        other = at("hot", "lessons/l1.md")
+        original = (self.a / other).read_bytes()
+        manual = record(created, "editor created this")
+        def fail_validation(*args):
+            (self.a / created).write_bytes(manual)
+            (self.a / removed).unlink(missing_ok=True)
+            return ["synthetic failure"]
+
+        with patch.object(sync, "_new_errors", side_effect=fail_validation):
+            with self.assertRaises(MemoryVaultError):
+                sync.change_project(self.a, "hot", [
+                    (created, record(created, "agent created this")), (removed, None),
+                    (other, record(other, "agent updated this")),
+                ])
+        self.assertTrue((self.a / created).exists())
+        self.assertEqual(manual, (self.a / created).read_bytes())
+        self.assertFalse((self.a / removed).exists())
+        self.assertEqual(original, (self.a / other).read_bytes())
+        self.assertEqual([], sync.pending(self.a))
+
+    def test_manual_delete_just_before_publication_stays_deleted(self) -> None:
+        path = self.a / at("hot", "lessons/l0.md")
+        real_git = sync._git
+        injected = False
+
+        def delete(root, *args, **kwargs):
+            nonlocal injected
+            if root == self.a and "apply" in args and "--check" not in args:
+                path.unlink()
+                injected = True
+            return real_git(root, *args, **kwargs)
+
+        with patch.object(sync, "_git", side_effect=delete):
+            try:
+                self.put(self.a, "hot", "lessons/l0.md", "update")
+            except MemoryVaultError:
+                pass
+        self.assertTrue(injected)
+        self.assertFalse(path.exists())
+
+    def test_checkout_preserves_a_concurrent_unrelated_staged_blob(self) -> None:
+        rel = at("hot", "lessons/l2.md")
+        staged = record(rel, "editor staged this")
+        real_git = sync._git
+
+        def stage(root, *args, **kwargs):
+            if root == self.a and "apply" in args and "--check" not in args:
+                (root / rel).write_bytes(staged)
+                git(root, "add", "--", rel)
+            return real_git(root, *args, **kwargs)
+
+        with patch.object(sync, "_git", side_effect=stage):
+            op = self.put(self.a, "hot", "lessons/l0.md", "update")
+        self.assertEqual(staged, git(self.a, "show", f":{rel}").encode())
+        self.assertNotEqual(staged, git(self.a, "show", f"{op.commit}:{rel}").encode())
+        self.assertIn(rel, git(self.a, "diff", "--cached", "--name-only"))
+
     def test_private_replay_does_not_run_checkout_hooks(self) -> None:
         marker = self.a / "checkout-hook-ran"
         hook = self.a / ".git/hooks/post-checkout"
@@ -144,10 +331,9 @@ class ManualEditRaceTests(SafetyTestCase):
 
         def edit(root, *args, **kwargs):
             nonlocal injected
-            if root == self.a and args[:1] in {("reset",), ("read-tree",)}:
-                if "--hard" in args or "--keep" in args or "-u" in args:
-                    injected = True
-                    (self.a / rel).write_bytes(edited)
+            if root == self.a and "apply" in args and "--check" not in args:
+                injected = True
+                (self.a / rel).write_bytes(edited)
             return real_git(root, *args, **kwargs)
 
         with patch.object(sync, "_git", side_effect=edit):
@@ -184,7 +370,228 @@ class ManualEditRaceTests(SafetyTestCase):
         )
 
 
+class CheckoutTreeTests(SafetyTestCase):
+    def publish_guide(self) -> str:
+        git(self.a, "add", "-A", "--", "guide")
+        git(self.a, "commit", "-qm", "Update guide")
+        git(self.a, "push", "-q", "origin", "main")
+        return self.fleet.head(self.a)
+
+    def publish_guide_directory(self) -> str:
+        guide = self.a / "guide"
+        guide.write_bytes(b"first file")
+        self.publish_guide()
+        sync.sync(self.b)
+        guide.unlink()
+        (guide / "parts").mkdir(parents=True)
+        (guide / "parts/start.md").write_bytes(b"nested file")
+        return self.publish_guide()
+
+    def test_sync_preserves_both_directions_of_a_file_directory_replacement(self) -> None:
+        directory_head = self.publish_guide_directory()
+        sync.sync(self.b)
+        local = self.b / "guide"
+        self.assertEqual(directory_head, self.fleet.head(self.b))
+        self.assertEqual(b"nested file", (local / "parts/start.md").read_bytes())
+
+        guide = self.a / "guide"
+        (guide / "parts/start.md").unlink()
+        (guide / "parts").rmdir()
+        guide.rmdir()
+        guide.write_bytes(b"replacement file")
+        file_head = self.publish_guide()
+        ignored = local / "parts/private"
+        (self.b / ".git/info/exclude").write_text("private\n")
+        ignored.write_bytes(b"local only")
+        with self.assertRaises(MemoryVaultError):
+            sync.sync(self.b)
+        self.assertEqual(directory_head, self.fleet.head(self.b))
+        self.assertEqual(b"local only", ignored.read_bytes())
+        self.assertEqual(b"nested file", (local / "parts/start.md").read_bytes())
+
+        ignored.unlink()
+        sync.sync(self.b)
+        self.assertEqual(file_head, self.fleet.head(self.b))
+        self.assertEqual(b"replacement file", local.read_bytes())
+
+    def test_file_directory_recovery_refuses_an_untracked_sibling_or_symlink(self) -> None:
+        new_head = self.publish_guide_directory()
+        old_head = self.fleet.head(self.b)
+        real_git = sync._git
+
+        def interrupt(root, *args, **kwargs):
+            result = real_git(root, *args, **kwargs)
+            if root == self.b and "apply" in args and "--check" not in args:
+                self.assertEqual(0, result.returncode)
+                raise KeyboardInterrupt
+            return result
+
+        with patch.object(sync, "_git", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            sync.sync(self.b)
+        parts = self.b / "guide/parts"
+        outside = Path(self._tmp.name) / "outside"
+        parts.rename(outside)
+        parts.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(MemoryVaultError), sync._locked(self.b):
+            pass
+        self.assertEqual(old_head, self.fleet.head(self.b))
+        self.assertTrue(parts.is_symlink())
+        self.assertEqual(b"nested file", (outside / "start.md").read_bytes())
+        parts.unlink()
+        outside.rename(parts)
+        extra = parts / "local-only"
+        extra.write_bytes(b"manual save")
+        with self.assertRaises(MemoryVaultError), sync._locked(self.b):
+            pass
+        self.assertEqual(old_head, self.fleet.head(self.b))
+        self.assertEqual(b"manual save", extra.read_bytes())
+        extra.unlink()
+        with sync._locked(self.b):
+            pass
+        self.assertEqual(new_head, self.fleet.head(self.b))
+
+    def check_raw_path(self, name: str) -> None:
+        # This unrelated attribute makes check-attr return the path as well.
+        (self.b / ".git/info/attributes").write_text("* fixture\n")
+        (self.a / name).write_bytes(b"new file")
+        git(self.a, "add", "--", name)
+        git(self.a, "commit", "-qm", "Add path")
+        git(self.a, "push", "-q", "origin", "main")
+        sync.sync(self.b)
+        self.assertEqual(self.fleet.head(self.a), self.fleet.head(self.b))
+        self.assertEqual(b"new file", (self.b / name).read_bytes())
+
+    def test_checkout_preserves_carriage_returns_in_pathnames(self) -> None:
+        self.check_raw_path("guide\r\npart")
+        self.assertFalse((self.b / "guide\npart").exists())
+
+    def test_checkout_preserves_non_utf8_pathnames(self) -> None:
+        self.check_raw_path(os.fsdecode(b"guide-\xff"))
+
+
 class CrashRecoveryTests(SafetyTestCase):
+    def test_normalized_manual_save_is_not_adopted_as_completed_publication(self) -> None:
+        git(self.a, "config", "core.autocrlf", "input")
+        path = self.a / at("hot", "lessons/l0.md")
+        head = self.fleet.head(self.a)
+        real_git = sync._git
+
+        def interrupt(root, *args, **kwargs):
+            result = real_git(root, *args, **kwargs)
+            if root == self.a and "apply" in args and "--check" not in args:
+                raise KeyboardInterrupt
+            return result
+
+        with patch.object(sync, "_git", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.put(self.a, "hot", "lessons/l0.md", "agent")
+        manual = path.read_bytes().replace(b"\n", b"\r\n")
+        path.write_bytes(manual)
+        with self.assertRaises(MemoryVaultError), sync._locked(self.a):
+            pass
+        self.assertEqual(head, self.fleet.head(self.a))
+        self.assertEqual(manual, path.read_bytes())
+        self.assertIsNone(sync.pending(self.a)[0]["commit"])
+        self.assertTrue((sync._state(self.a) / "checkout.json").exists())
+
+    def test_editor_save_after_interruption_is_not_rolled_back_on_retry(self) -> None:
+        rel = at("hot", "lessons/l0.md")
+        with patch.object(sync, "_commit", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(self.a, "hot", "lessons/l0.md", "interrupted")
+        manual = record(rel, "editor saved after interruption")
+        (self.a / rel).write_bytes(manual)
+        with self.assertRaises(MemoryVaultError):
+            sync.sync(self.a)
+        self.assertEqual(manual, (self.a / rel).read_bytes())
+        self.assertEqual(1, len(sync.pending(self.a)))
+
+    def test_partial_publication_keeps_ambiguous_worktree_and_queue_for_repair(self) -> None:
+        first, second = at("hot", "lessons/l0.md"), at("hot", "lessons/l1.md")
+        original = (self.a / first).read_bytes()
+        wanted = record(first, "first candidate")
+        manual = record(second, "editor during interrupted checkout")
+        before = self.fleet.head(self.a)
+        real_git = sync._git
+
+        def interrupt(root, *args, **kwargs):
+            if root == self.a and "apply" in args and "--check" not in args:
+                (root / first).write_bytes(wanted)
+                (root / second).write_bytes(manual)
+                raise KeyboardInterrupt
+            return real_git(root, *args, **kwargs)
+
+        with patch.object(sync, "_git", side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                sync.change_project(self.a, "hot", [
+                    (first, wanted), (second, record(second, "second candidate")),
+                ])
+        with self.assertRaisesRegex(MemoryVaultError, "conflicts"):
+            sync.sync(self.a)
+        self.assertEqual(manual, (self.a / second).read_bytes())
+        self.assertEqual(wanted, (self.a / first).read_bytes())
+        self.assertEqual(before, self.fleet.head(self.a))
+        self.assertTrue((sync._state(self.a) / "checkout.json").is_file())
+        self.assertIsNone(sync.pending(self.a)[0]["commit"])
+        # After explicitly preserving the editor's work and restoring the
+        # original pair, the queued write can finish on an ordinary retry.
+        (self.a / first).write_bytes(original)
+        (self.a / second).write_bytes(git(self.a, "show", f"HEAD:{second}").encode())
+        self.assertEqual("synced", sync.sync(self.a).state)
+        self.assertEqual([], sync.pending(self.a))
+
+    def test_partial_legacy_checkout_preserves_recovery_metadata_until_repaired(self) -> None:
+        first, second = at("hot", "lessons/l0.md"), at("hot", "lessons/l1.md")
+        head = self.fleet.head(self.a)
+        wanted = record(first, "first legacy candidate")
+        manual = record(second, "manual save during legacy checkout")
+        with sync._replay_worktree(self.a) as replay:
+            (replay / first).write_bytes(wanted)
+            (replay / second).write_bytes(record(second, "second legacy candidate"))
+            git(replay, "add", "--", first, second)
+            git(replay, "commit", "-qm", "legacy candidate")
+            target = self.fleet.head(replay)
+            tree = git(replay, "rev-parse", "HEAD^{tree}").strip()
+
+        state = sync._state(self.a)
+        index, journal = state / "checkout.index", state / "checkout.json"
+        sync._git(self.a, "read-tree", head, index=index)
+        old_journal = {"head": head, "target": target, "tree": tree}
+        journal.write_text(json.dumps(old_journal))
+        (self.a / first).write_bytes(wanted)
+        (self.a / second).write_bytes(manual)
+
+        with self.assertRaisesRegex(MemoryVaultError, "conflicts"):
+            sync.sync(self.a)
+        self.assertTrue(journal.exists())
+        self.assertEqual(old_journal, json.loads(journal.read_text()))
+        self.assertTrue(index.exists())
+        self.assertEqual(head, self.fleet.head(self.a))
+        self.assertEqual(wanted, (self.a / first).read_bytes())
+        self.assertEqual(manual, (self.a / second).read_bytes())
+
+        # The operator saved their edit and put the old preimages back.
+        git(self.a, "restore", "--", first, second)
+        with sync._locked(self.a):
+            pass
+        self.assertEqual(target, self.fleet.head(self.a))
+        self.assertEqual("", git(self.a, "status", "--porcelain"))
+        self.assertFalse(journal.exists())
+        self.assertFalse(index.exists())
+
+    def test_legacy_writer_journal_retains_an_ambiguous_manual_save(self) -> None:
+        rel = at("hot", "lessons/l0.md")
+        before = (self.a / rel).read_bytes()
+        op = sync.Op("legacy", "put", "project", rel, "hot")
+        sync._journal(self.a, op)
+        manual = record(rel, "edited after upgrade")
+        (self.a / rel).write_bytes(manual)
+        with self.assertRaises(MemoryVaultError):
+            sync.sync(self.a)
+        self.assertEqual(manual, (self.a / rel).read_bytes())
+        self.assertTrue((sync._state(self.a) / sync.WRITING).is_file())
+        (self.a / rel).write_bytes(before)
+        self.assertEqual("synced", sync.sync(self.a).state)
+
     def test_a_write_queued_but_not_committed_is_replayed_not_lost(self) -> None:
         with (
             patch.object(sync, "_commit", side_effect=KeyboardInterrupt),
@@ -201,11 +608,16 @@ class CrashRecoveryTests(SafetyTestCase):
         self.assertEqual("", git(self.a, "status", "--porcelain"))
 
     def test_a_commit_that_reached_head_is_adopted(self) -> None:
-        with (
-            patch.object(sync, "_refresh_index", side_effect=[KeyboardInterrupt, None, None]),
-            self.assertRaises(KeyboardInterrupt),
-        ):
-            self.put(self.a, "hot", "lessons/moved.md", "moved")
+        real_git = sync._git
+        def interrupt(root, *args, **kwargs):
+            if root == self.a and args[:2] == ("update-ref", "HEAD"):
+                real_git(root, *args, **kwargs)
+                raise KeyboardInterrupt
+            return real_git(root, *args, **kwargs)
+
+        with patch.object(sync, "_git", side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.put(self.a, "hot", "lessons/moved.md", "moved")
         head = git(self.a, "rev-parse", "HEAD").strip()
         with sync._locked(self.a):
             pass
@@ -236,7 +648,7 @@ class CrashRecoveryTests(SafetyTestCase):
             'sync.put_project(root, "hot", "lessons/died.md",'
             ' record(at("hot", "lessons/died.md"), "died"))',
         )
-        self.assertTrue((self.a / "projects/hot/lessons/died.md").exists())
+        self.assertFalse((self.a / "projects/hot/lessons/died.md").exists())
         with sync._locked(self.a):
             pass
         self.assertFalse((self.a / "projects/hot/lessons/died.md").exists())
@@ -298,7 +710,7 @@ class CandidateValidationTests(SafetyTestCase):
 
         def editor_saves(root: Path, op: sync.Op) -> Path:
             index = real_stage(root, op)
-            (root / rel).write_bytes(record(rel, "saved by the editor"))
+            (self.a / rel).write_bytes(record(rel, "saved by the editor"))
             return index
 
         head = git(self.a, "rev-parse", "HEAD")
@@ -307,6 +719,45 @@ class CandidateValidationTests(SafetyTestCase):
                 sync.put_project(self.a, "hot", "lessons/raced.md", b"---\nnot: closed\n")
         self.assertIn("would make the vault invalid", str(raised.exception))
         self.assertEqual(head, git(self.a, "rev-parse", "HEAD"))
+
+    def test_local_git_normalization_cannot_change_a_receipted_payload(self) -> None:
+        git(self.a, "config", "core.autocrlf", "input")
+        rel = at("hot", "lessons/crlf.md")
+        desired = record(rel, "requested bytes").replace(b"\n", b"\r\n")
+        op = sync.put_project(self.a, "hot", "lessons/crlf.md", desired)
+        raw = subprocess.check_output(["git", "-C", str(self.a), "show", f"{op.commit}:{rel}"])
+        self.assertEqual(desired, raw)
+        self.assertEqual(desired, (self.a / rel).read_bytes())
+        self.put(self.b, "alpha", "lessons/l0.md", "independent remote edit")
+        sync.sync(self.b)
+        result = sync.sync(self.a)
+        self.assertEqual([op.id], result.applied)
+        self.assertEqual([], sync.pending(self.a))
+        raw = subprocess.check_output(["git", "-C", str(self.fleet.origin), "show", f"main:{rel}"])
+        self.assertEqual(desired, raw)
+        self.assertEqual(desired, (self.a / rel).read_bytes())
+
+    def test_checkout_attributes_cannot_substitute_bytes_during_candidate_validation(self) -> None:
+        rel = at("hot", "lessons/substitution.md")
+        desired = record(rel, "keep identifier", "The literal identifier is $Id$.")
+        (self.a / ".git/info/attributes").write_text("*.md ident\n")
+        measured = []
+        measure = sync._measure
+
+        def observe(tree, report):
+            if (tree / rel).exists():
+                measured.append((tree / rel).read_bytes())
+            return measure(tree, report)
+
+        with patch.object(sync, "_measure", side_effect=observe):
+            try:
+                op = sync.put_project(self.a, "hot", "lessons/substitution.md", desired)
+            except MemoryVaultError:
+                self.assertEqual([], sync.pending(self.a))
+                self.assertFalse((self.a / rel).exists())
+            else:
+                self.assertEqual([desired], measured)
+                self.assertEqual(desired, git(self.a, "show", f"{op.commit}:{rel}").encode())
 
     def test_the_users_staging_never_enters_an_engine_commit(self) -> None:
         # An Obsidian layout file the user staged: device state, so it does

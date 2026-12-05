@@ -560,6 +560,71 @@ class StatusAndCliTests(MemoryTestCase):
         self.assertEqual(1, self._cli("memory", "validate", vault=vault.root)[0])
         self.assertEqual(0, self._cli("memory", "validate", "--staged", vault=vault.root)[0])
 
+    def test_pre_push_checks_outgoing_refs_and_current_files(self) -> None:
+        import sys
+
+        from src import memory_hook
+
+        vault = v3_vault(self.tmp / "v")
+        vault.commit()
+        def head():
+            return subprocess.check_output(
+                ["git", "-C", vault.root, "rev-parse", "HEAD"], text=True
+            ).strip()
+
+        base = head()
+        vault.write("templates/old.md", FAKE_GITHUB_TOKEN)
+        vault.commit()
+        (vault.root / "templates/old.md").unlink()
+        vault.commit()
+        tip = head()
+        home = self.tmp / "agentbot"
+        home.mkdir(exist_ok=True)
+        installer = home / "install.sh"
+        installer.write_text('#!/bin/sh\nexec "$FIXTURE_PYTHON" -m src.cli "$@"\n')
+        installer.chmod(0o700)
+        hook = memory_hook.hooks_directory(vault.root) / "pre-push"
+        memory_hook.install(vault.root, home)
+        env = {**os.environ, **self._env(vault.root), "FIXTURE_PYTHON": sys.executable,
+               "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+        zeros = "0" * len(tip)
+        def pair(local, remote, name="main"):
+            return f"refs/heads/{name} {local} refs/heads/{name} {remote}\n"
+
+        def run(data, expected):
+            result = subprocess.run([hook], input=data, cwd=vault.root, env=env,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertFalse(FAKE_GITHUB_TOKEN in (result.stdout + result.stderr))
+            self.assertEqual(expected, result.returncode, "unexpected pre-push status")
+
+        for label, refs, expected in [
+            ("clean outgoing", pair(base, zeros), 0),
+            ("remote deletion", f"(delete) {zeros} refs/heads/main {tip}\n", 0),
+            ("removed from tip", pair(tip, base), 1),
+            ("new branch", pair(tip, zeros), 1),
+            ("multiple refs", pair(base, zeros) + pair(tip, base, "second"), 1),
+            ("unknown object", pair("1" * len(tip), base), 1),
+            ("malformed", "not a pre-push update\n", 1),
+            ("oversized ref input", "a" * 70000, 1),
+        ]:
+            with self.subTest(label):
+                run(refs, expected)
+        vault.write("templates/manual.md", FAKE_GITHUB_TOKEN)
+        run(pair(base, zeros), 1)
+
+    def test_outgoing_scan_enforces_resource_limits_without_revalidating_old_schema(self) -> None:
+        from src import memory_push
+
+        vault = old_schema_vault(self.tmp / "v")
+        vault.commit()
+        oid = subprocess.check_output(["git", "-C", vault.root, "rev-parse", "HEAD"]).strip()
+        refs = b"HEAD " + oid + b" refs/heads/main " + b"0" * len(oid) + b"\n"
+        memory_push.scan_outgoing(vault.root, io.BytesIO(refs))
+        for limit in ("MAX_COMMITS", "MAX_TREE_BYTES", "MAX_BLOB_BYTES", "MAX_BLOBS"):
+            with self.subTest(limit), patch.object(memory_push, limit, 0):
+                with self.assertRaisesRegex(memory.MemoryVaultError, "limit"):
+                    memory_push.scan_outgoing(vault.root, io.BytesIO(refs))
+
     def test_the_pre_commit_hook_validates_the_staged_index(self) -> None:
         from src import memory_hook
 

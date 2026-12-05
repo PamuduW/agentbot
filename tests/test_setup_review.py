@@ -442,6 +442,16 @@ class CheckoutSyncTests(SetupReviewTestCase):
         self.assertTrue((self.home / "agentbot" / "NEW.md").is_file())
         self.assertIn("agentbot         pulled: pulled 1 commit(s)", self.text)
 
+    def test_partial_checkout_update_is_reported_when_review_stops(self) -> None:
+        self.install("claude")
+        self._push_upstream("dotfiles")
+        (self.home / "agentbot" / "WIP.md").write_text("editing")
+        self.assertEqual(setup_review.EXIT_PREFLIGHT, self.run_review(cli="claude"))
+        self.assertTrue((self.home / "dotfiles" / "NEW.md").is_file())
+        self.assertIn("dotfiles         pulled", self.text)
+        self.assertNotIn("nothing was changed", self.text.lower())
+        self.assertEqual([], self.review_calls())
+
     def test_failed_status_stops_before_pull_or_review(self) -> None:
         self.install("claude")
         self._push_upstream("agentbot")
