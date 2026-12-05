@@ -1187,7 +1187,7 @@ def run(
         out(f"    {item.name:<16} {item.state}: {item.detail}")
     stopped = [item for item in checkouts if item.state in _STOPPING_STATES]
     if stopped:
-        out("  [err] review stopped: settle the checkouts above first (nothing was changed).")
+        out("  [err] Review stopped before the model ran. Settle the checkouts listed above and retry.")
         return EXIT_PREFLIGHT
     dotfiles = next(item.path for item in checkouts if item.name == "dotfiles")
 

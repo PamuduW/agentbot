@@ -128,6 +128,8 @@ def print_status_summary(
     mcp_catalog_count: int = 0,
     mcp_managed_count: int = 0,
     repo_root: Path | str | None = None,
+    agentbot_checkout: dict[str, str | None] | None = None,
+    shared_checkout: dict[str, str | int | None] | None = None,
     platform: tuple = (),
 ) -> None:
     manifest_detail = "skills.sources.yaml"
@@ -210,6 +212,13 @@ def print_status_summary(
                     # check is bounded and degrades to "unchecked" rather than
                     # hanging on a slow or absent network.
                     _repo_row(repo_root),
+                    ("Agentbot checkout",
+                     f"{agentbot_checkout['root']} @ {agentbot_checkout['revision'] or 'unknown'}"
+                     if agentbot_checkout else "unknown", "info"),
+                    ("Shared checkout",
+                     f"{shared_checkout['root']} @ {shared_checkout['revision'] or 'unknown'} "
+                     f"(CONTRACT {shared_checkout['contract']})"
+                     if shared_checkout else "unavailable", "info"),
                     # The editor and CLI surfaces, which had a Platform submenu
                     # of their own -- so the one screen that answers "is this
                     # machine set up" was silent about three parts of it.

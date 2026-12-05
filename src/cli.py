@@ -1207,6 +1207,10 @@ def _dispatch_memory(context: CommandContext) -> int:
                     report = _validate_staged(root, acknowledge)
                 else:
                     report = memory.validate(root, acknowledge=acknowledge)
+                    if context.args.outgoing:
+                        from .memory_push import scan_outgoing
+
+                        scan_outgoing(root, sys.stdin.buffer, acknowledge)
             except memory.MemoryVaultError as error:
                 status = memory.VaultStatus(
                     state="broken", looked_in=looked, root=root, problem=str(error)
@@ -2063,7 +2067,12 @@ def _add_memory_parser(subparsers: argparse._SubParsersAction) -> None:
         metavar="RULE_ID",
         help="Accept one warning rule for this run only; blocking rules cannot be acknowledged",
     )
-    memory_validate.add_argument(
+    validation_scope = memory_validate.add_mutually_exclusive_group()
+    validation_scope.add_argument(
+        "--outgoing", action="store_true",
+        help="Also scan outgoing Markdown history from Git pre-push ref updates on stdin",
+    )
+    validation_scope.add_argument(
         "--staged",
         action="store_true",
         help="Validate the staged index (Git's, or GIT_INDEX_FILE) instead of the working files",
@@ -2821,6 +2830,8 @@ def print_status(diagnostics: Diagnostics, *, include_issues: bool = False) -> i
         # The checkout Diagnostics was built against, so status reports on the
         # repository it actually inspected rather than the process's cwd.
         repo_root=getattr(getattr(diagnostics, "paths", None), "root", None),
+        agentbot_checkout=snapshot.agentbot_checkout,
+        shared_checkout=snapshot.shared_checkout,
         platform=_platform_status_rows(diagnostics),
     )
     if include_issues:

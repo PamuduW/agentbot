@@ -41,6 +41,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -118,7 +119,7 @@ SYNCING_ENV = "AGENTBOT_MEMORY_SYNCING"
 
 
 def _git(
-    root: Path, *args: str, check: bool = True, index: Path | None = None
+    root: Path, *args: str, check: bool = True, index: Path | None = None, raw_paths: bool = False
 ) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", SYNCING_ENV: "1"}
     if index is not None:
@@ -127,7 +128,7 @@ def _git(
         result = subprocess.run(
             ["git", "-C", str(root), *IDENTITY, *args],
             capture_output=True,
-            text=True,
+            text=not raw_paths,
             check=False,
             env=env,
             timeout=120,
@@ -138,6 +139,12 @@ def _git(
         if check:
             raise MemoryVaultError(f"git {args[0]} timed out") from None
         return subprocess.CompletedProcess(list(args), 124, "", "timed out")
+    if raw_paths:
+        # Git -z output holds filesystem names. Preserve carriage returns and
+        # undecodable bytes when passing those names back to Git or the OS.
+        result = subprocess.CompletedProcess(
+            result.args, result.returncode, os.fsdecode(result.stdout), os.fsdecode(result.stderr)
+        )
     if check and result.returncode != 0:
         raise MemoryVaultError(f"git {args[0]} failed: {result.stderr.strip()[:200]}")
     return result
@@ -226,36 +233,26 @@ def _unjournal(root: Path) -> None:
 
 
 def _recover(root: Path) -> None:
-    """Finish or undo a write that an earlier process left half done.
-
-    First the operation that was changing files when it stopped, a new write
-    or a replay: its files go back as HEAD has them, touching nothing else.
-    A new write that had not been queued was never acknowledged, and is gone;
-    a replayed one is still queued, and the next sync replays it again.
-
-    Then a write that was queued but stopped before its commit was recorded.
-    The queue entry is written before HEAD moves. If the commit reached HEAD,
-    record it; otherwise put the operation's files back as HEAD has them. The
-    entry stays queued either way, so the next sync applies it: a write that
-    was queued is never lost.
-    """
+    """Finish a guarded publication and adopt queued commits that reached HEAD."""
     _recover_checkout(root)
-    for item in _load(root, WRITING):
-        _restore(root, Op(**item))
-    _unjournal(root)
+    if _load(root, WRITING):
+        # Older writers journaled before editing the live tree. A dirty file
+        # could now belong to an editor. Keep both it and the journal until
+        # the operator has settled the worktree.
+        _require_clean(root)
+        _unjournal(root)
     items = _load(root, "pending.json")
     changed = False
     for item in items:
         if item.get("commit"):
             continue
-        op = Op(**item)
-        found = _in_history(root, op.id, "HEAD")
+        found = _in_history(root, item["id"], "HEAD")
         if found:
             item["commit"] = found
-            _refresh_index(root, op)
-        else:
-            _restore(root, op)
-        changed = True
+            # Also handles older writes interrupted just after update-ref.
+            if found == _git(root, "rev-parse", "HEAD").stdout.strip():
+                _git(root, "read-tree", "-i", "-m", f"{found}^", found)
+            changed = True
     if changed:
         _save(root, "pending.json", items)
 
@@ -434,52 +431,39 @@ def _scan(relative: str, data: bytes) -> None:
 
 
 def _record(root: Path, op: Op) -> Op:
-    """Apply to the local tree, check the whole vault, queue, then commit."""
+    """Build and validate the operation in isolation, then publish it locally."""
     if op.capture is not None:
         op.capture = {"op": op.id, **op.capture}
-    with _locked(root):
+    with _locked(root), _replay_worktree(root) as candidate:
         _require_clean(root)
-        before = _snapshot(root)
-        index: Path | None = None
-        _journal(root, op)
+        head = _git(candidate, "rev-parse", "HEAD").stdout.strip()
+        before = _snapshot(candidate)
+        _apply(candidate, op)
+        index = _stage(candidate, op)
         try:
-            _apply(root, op)
-            index = _stage(root, op)
-            problems = _new_errors(root, before, index, op)
+            problems = _new_errors(candidate, before, index, op)
             if problems:
                 raise MemoryVaultError(
                     f"{op.path} was not written: it would make the vault invalid ("
                     + "; ".join(problems)
                     + ")"
                 )
-        except BaseException:
-            _restore(root, op)
-            _unjournal(root)
-            if index is not None:
-                index.unlink(missing_ok=True)
-            raise
-        pending = _load(root, "pending.json")
-        pending.append(op.serialized())
-        _save(root, "pending.json", pending)
-        _unjournal(root)
-        try:
-            op.commit = _commit(root, op, index)
-        except MemoryVaultError:
-            _save(
-                root, "pending.json", [i for i in _load(root, "pending.json") if i["id"] != op.id]
-            )
-            _restore(root, op)
-            raise
+            _require_clean(root)
+            pending = _load(root, "pending.json")
+            _save(root, "pending.json", [*pending, op.serialized()])
+            try:
+                commit = _commit(candidate, op, index)
+                _checkout_replay(root, commit, expected_head=head)
+            except MemoryVaultError:
+                # Once checkout begins its journal owns recovery. A refusal
+                # before publication can simply drop this unacknowledged op.
+                if not (_state(root) / "checkout.json").exists():
+                    _save(root, "pending.json", pending)
+                raise
+            op.commit = commit
+            _save(root, "pending.json", [*pending, op.serialized()])
         finally:
             index.unlink(missing_ok=True)
-        _save(
-            root,
-            "pending.json",
-            [
-                {**i, "commit": op.commit} if i["id"] == op.id else i
-                for i in _load(root, "pending.json")
-            ],
-        )
         return op
 
 
@@ -500,7 +484,24 @@ def _candidate(root: Path, index: Path) -> Iterator[Path]:
     """The private index written out to a folder: exactly what the commit will hold."""
     tree = Path(tempfile.mkdtemp(prefix="candidate-", dir=_state(root)))
     try:
-        _git(root, "checkout-index", "-a", f"--prefix={tree}/", index=index)
+        _git(root, "-c", "core.autocrlf=false", "checkout-index", "-a", f"--prefix={tree}/", index=index)
+        # Checkout attributes can expand identifiers or run smudge filters.
+        # Accept this validation tree only if its regular files still hold
+        # the raw blobs this index will commit.
+        entries = _git(root, "ls-files", "--stage", "-z", index=index).stdout
+        files = []
+        for entry in filter(None, entries.split("\0")):
+            metadata, path = entry.split("\t", 1)
+            mode, oid, stage = metadata.split()
+            if stage != "0":
+                raise MemoryVaultError("cannot validate an unmerged memory index")
+            if mode in {"100644", "100755"}:
+                files.append((str(tree / path), oid))
+        for start in range(0, len(files), 128):
+            paths, expected = zip(*files[start : start + 128], strict=True)
+            hashed = _git(root, "hash-object", "--no-filters", "--", *paths).stdout.splitlines()
+            if hashed != list(expected):
+                raise MemoryVaultError("Git checkout filters changed the memory validation bytes")
         yield tree
     finally:
         shutil.rmtree(tree, ignore_errors=True)
@@ -1016,7 +1017,16 @@ def _stage(root: Path, op: Op) -> Path:
             if (root / path).is_file():
                 _git(root, "add", "--", path, check=False, index=index)
     else:
-        _git(root, "add", "-A", "--", *_paths(op), index=index)
+        for relative in _paths(op):
+            candidate = root / relative
+            if candidate.exists():
+                # Store the exact payload, including line endings, independently
+                # of the clone's clean filters and core.autocrlf preference.
+                blob = _git(root, "hash-object", "-w", "--no-filters", "--", relative).stdout.strip()
+                mode = "100755" if candidate.stat().st_mode & 0o100 else "100644"
+                _git(root, "update-index", "--add", "--cacheinfo", mode, blob, relative, index=index)
+            else:
+                _git(root, "update-index", "--force-remove", "--", relative, index=index)
     return index
 
 
@@ -1187,11 +1197,15 @@ def _replay_worktree(root: Path) -> Iterator[Path]:
         _git(root, "worktree", "remove", "--force", str(replay), check=False)
 
 
-def _checkout_replay(root: Path, target: str) -> None:
+def _checkout_replay(root: Path, target: str, *, expected_head: str | None = None) -> None:
     head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    if expected_head is not None and head != expected_head:
+        raise MemoryVaultError("memory HEAD changed while preparing the write")
     # Keep device paths unchanged in the checkout tree. Updating the real index
     # afterwards can untrack them without ever replacing this machine's files.
-    saved = _device_files(root, target)
+    # Only a remote replay can introduce newly tracked device paths. A local
+    # operation can untrack them, including the cleanup queued before sync.
+    saved = _device_files(root, target) if expected_head is None else {}
     tracked = _git(
         root, "ls-tree", "-r", "-z", "--name-only", head, "--", *DEVICE_STATE_DIRS
     ).stdout
@@ -1200,22 +1214,94 @@ def _checkout_replay(root: Path, target: str) -> None:
     for path in sorted(set(saved) | {path for path in tracked.split("\0") if path}):
         _git(root, "reset", "-q", head, "--", path, index=index)
     tree = _git(root, "write-tree", index=index).stdout.strip()
-    _git(root, "read-tree", head, index=index)
-    _git(root, "update-index", "--refresh", index=index, check=False)
     journal = _state(root) / "checkout.json"
-    write_text_atomic(journal, json.dumps({"head": head, "target": target, "tree": tree}))
-    try:
-        _recover_checkout(root)
-    except MemoryVaultError as error:
-        # A refused checkout has not advanced HEAD. Retrying it later must not
-        # turn a refused sync into an implicit approval to publish the replay.
-        if (
-            any(message in str(error) for message in ("not uptodate", "would be overwritten"))
-            and _git(root, "rev-parse", "HEAD").stdout.strip() == head
-        ):
-            journal.unlink(missing_ok=True)
-            index.unlink(missing_ok=True)
-        raise
+    checkout = {"head": head, "target": target, "tree": tree, "phase": "prepared"}
+    write_text_atomic(journal, json.dumps(checkout))
+    _recover_checkout(root)
+
+
+def _checkout_images(
+    root: Path, head: str, tree: str
+) -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
+    entries = _git(root, "diff-tree", "-r", "--raw", "-z", "--no-abbrev", "--no-renames",
+                   "--ignore-submodules=none", head, tree, "--", raw_paths=True).stdout.split("\0")
+    before, after = {}, {}
+    for metadata, path in zip(entries[0:-1:2], entries[1::2], strict=True):
+        old_mode, new_mode, old_blob, new_blob, _ = metadata.removeprefix(":").split()
+        before[path] = (old_mode, old_blob)
+        after[path] = (new_mode, new_blob)
+    return before, after
+
+
+def _only_checkout_entries(directory: Path, leaves: set[Path], directories: set[Path]) -> bool:
+    """A directory replacing a file may contain only the expected subtree."""
+    pending = [directory]
+    while pending:
+        current = pending.pop()
+        if current.is_symlink() or not current.is_dir():
+            return False
+        for child in current.iterdir():
+            if child in directories:
+                pending.append(child)
+            elif child not in leaves:
+                return False
+    return True
+
+
+def _matches_checkout(root: Path, image: dict[str, tuple[str, str]]) -> bool:
+    """Compare raw worktree bytes and Git file modes, including missing paths."""
+    leaves = {root / name for name, (mode, _) in image.items() if mode != "000000"}
+    directories = {parent for leaf in leaves for parent in leaf.parents}
+    for relative, (mode, blob) in image.items():
+        path = root / relative
+        try:
+            if mode == "000000" and any(parent in leaves for parent in path.parents):
+                continue  # The expected ancestor file masks its old descendants.
+            _no_symlinks(root, str(Path(relative).parent))
+            if mode == "000000" and path in directories:
+                if not _only_checkout_entries(path, leaves, directories):
+                    return False
+                continue  # The expected descendants are checked as separate entries.
+            info = path.lstat()
+        except FileNotFoundError:
+            if mode == "000000":
+                continue
+            return False
+        except (OSError, MemoryVaultError):
+            return False
+        mode_on_disk = "100755" if info.st_mode & 0o100 else "100644"
+        digest = hashlib.new("sha1" if len(blob) == 40 else "sha256")
+        try:
+            if mode == "120000" and stat.S_ISLNK(info.st_mode):
+                target = os.fsencode(os.readlink(path))
+                digest.update(f"blob {len(target)}\0".encode() + target)
+            elif stat.S_ISREG(info.st_mode) and mode == mode_on_disk:
+                digest.update(f"blob {info.st_size}\0".encode())
+                with path.open("rb") as handle:
+                    while chunk := handle.read(65536):
+                        digest.update(chunk)
+            else:
+                return False
+        except OSError:
+            return False
+        if digest.hexdigest() != blob:
+            return False
+    return True
+
+
+def _has_checkout_attributes(root: Path, paths: Iterable[str]) -> bool:
+    # check-attr resolves nested, info, global and system attributes. A patch
+    # that changes the attribute rules themselves could change later paths.
+    conversions = {"text", "crlf", "eol", "filter", "ident", "working-tree-encoding"}
+    files = list(paths)
+    if any(Path(path).name == ".gitattributes" for path in files):
+        return True
+    for start in range(0, len(files), 128):
+        attrs = _git(root, "check-attr", "-z", "--all", "--", *files[start : start + 128],
+                     raw_paths=True).stdout
+        if conversions.intersection(attrs.split("\0")[1::3]):
+            return True
+    return False
 
 
 def _recover_checkout(root: Path) -> None:
@@ -1225,24 +1311,65 @@ def _recover_checkout(root: Path) -> None:
         return
     checkout = json.loads(journal.read_text(encoding="utf-8"))
     head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    index = state / "checkout.index"
+    patch = state / "checkout.patch"
+
+    def clear() -> None:
+        journal.unlink()
+        index.unlink(missing_ok=True)
+        patch.unlink(missing_ok=True)
+
     if head == checkout["head"]:
-        # Unlike reset --hard, the two-tree merge refuses to overwrite edits,
-        # including a save after the caller's last cleanliness check.
-        _git(
-            root,
-            "read-tree",
-            "-m",
-            "-u",
-            checkout["head"],
-            checkout["tree"],
-            index=state / "checkout.index",
-        )
+        phase = checkout.get("phase")
+        if phase is None:
+            # The previous writer recorded completion of its worktree update
+            # in its private index before advancing HEAD. An older index can
+            # also accompany a partial checkout, so its journal still owns recovery.
+            applied = _git(root, "write-tree", index=index).stdout.strip() == checkout["tree"]
+            phase = "applied" if applied else "applying"
+        if phase != "applied":
+            # Git's patch preimage can be clean-filtered and a mode mismatch
+            # can be only a warning. Compare the raw changed entries as well.
+            _git(root, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+                 "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/",
+                 "--unified=2147483647", f"--output={patch}", head, checkout["tree"], "--")
+            if patch.stat().st_size:
+                before, after = _checkout_images(root, head, checkout["tree"])
+
+                def apply(*flags: str) -> bool:
+                    return _git(
+                        root, "-c", "core.autocrlf=false", "-c", "apply.ignoreWhitespace=no",
+                        "apply", "--whitespace=nowarn", *flags, str(patch), check=False,
+                    ).returncode == 0
+
+                if phase == "applying" and _matches_checkout(root, after):
+                    pass  # A process died after installing all the target bytes.
+                elif _has_checkout_attributes(root, before):
+                    if phase == "prepared":
+                        clear()
+                    raise MemoryVaultError(
+                        "memory checkout requires raw files; check Git attributes for affected paths"
+                    )
+                elif apply("--check") and _matches_checkout(root, before):
+                    checkout["phase"] = "applying"
+                    write_text_atomic(journal, json.dumps(checkout))
+                    if not apply() or not _matches_checkout(root, after):
+                        raise MemoryVaultError(
+                            "worktree changed during memory checkout; journal retained for recovery"
+                        )
+                else:
+                    if phase == "prepared":
+                        clear()  # This publication never touched the worktree.
+                    raise MemoryVaultError(
+                        "memory checkout conflicts with worktree changes; preserve edits before retry"
+                    )
+            checkout["phase"] = "applied"
+            write_text_atomic(journal, json.dumps(checkout))
         _git(root, "update-ref", "HEAD", checkout["target"], checkout["head"])
     elif head != checkout["target"]:
         raise MemoryVaultError("memory HEAD changed during checkout; preserve state for recovery")
-    _git(root, "read-tree", checkout["target"])
-    journal.unlink()
-    (state / "checkout.index").unlink(missing_ok=True)
+    _git(root, "read-tree", "-i", "-m", checkout["head"], checkout["target"])
+    clear()
 
 
 DEVICE_FILE_LIMIT = 500

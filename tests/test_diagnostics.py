@@ -102,6 +102,49 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(0, snapshot.manual_skill_count)
             self.assertEqual(1, snapshot.prune_candidate_count)
 
+    def test_status_identifies_local_agentbot_and_selected_shared_checkout(self) -> None:
+        import os
+        import subprocess
+
+        from src.cli import print_status_json
+        from src.diagnostics import Diagnostics
+
+        with isolated_agentbot_paths() as (root, paths):
+            shared = root.parent / "selected-shared"
+            colors = shared / "scripts/lib/shared/tui/colors.sh"
+            colors.parent.mkdir(parents=True)
+            colors.touch()
+            (shared / "CONTRACT").write_text("5\n")
+            write_skills_manifest(root)
+            caller = root.parent / "caller"
+            caller.mkdir()
+            (caller / "caller.txt").touch()
+            heads = []
+            for checkout in (root, shared, caller):
+                def git(*args, checkout=checkout):
+                    return subprocess.check_output(["git", "-C", str(checkout), *args],
+                                                   text=True).strip()
+                git("init", "-q")
+                git("add", ".")
+                git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+                heads.append(git("rev-parse", "HEAD"))
+            stdout = io.StringIO()
+            foreign_env = {
+                "DOTFILES_SHARED_ROOT": str(shared),
+                "GIT_DIR": str(caller / ".git"),
+                "GIT_COMMON_DIR": str(caller / ".git"),
+                "GIT_WORK_TREE": str(caller),
+            }
+            self.assertEqual(3, len(set(heads)))
+            with mock.patch.dict(os.environ, foreign_env), \
+                    mock.patch("sys.stdout", stdout):
+                print_status_json(Diagnostics(paths))
+            status = json.loads(stdout.getvalue())
+            self.assertEqual({"root": str(root), "revision": heads[0]}, status.get("agentbot_checkout"))
+            self.assertEqual({"root": str(shared), "revision": heads[1], "contract": 5},
+                             status.get("shared_checkout"))
+
     def test_status_counts_only_manual_prune_candidates(self) -> None:
         from src.cli import print_status_json
         from src.diagnostics import Diagnostics
