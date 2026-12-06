@@ -65,3 +65,39 @@ bash tests/test_menu_parity.sh
 Suite names under `tests/` and `tests/shell/` are authoritative; list the
 directories rather than trusting a name quoted here. Doctor is a runtime
 diagnostic and does not replace the repository gate.
+
+## Workflow syntax and dependency locks
+
+The separate Workflow syntax check runs actionlint 1.7.12 for workflow changes
+on pull requests and pushes. It uses a versioned Go module invocation. Local
+validation uses the same version:
+
+```bash
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+```
+
+Keep zizmor in the main gate. It covers workflow security. Actionlint covers
+workflow structure, expressions, contexts, matrices and embedded shell issues.
+
+The live descriptor job installs `requirements-ci.lock` with hashes and no
+dependency resolution. Ordinary tests continue to exercise supported ranges.
+Review the frozen set monthly and after changes to either requirements file
+or a relevant advisory. From this repository, regenerate with uv:
+
+```bash
+uv pip compile --upgrade --generate-hashes --python-version 3.12 \
+  --python-platform x86_64-unknown-linux-gnu \
+  --output-file requirements-ci.lock requirements.txt requirements-dev.txt
+git diff -- requirements-ci.lock
+lock_review_dir="$(mktemp -d /tmp/agentbot-lock-review.XXXXXX)"
+python3.12 -m venv "$lock_review_dir"
+"$lock_review_dir/bin/python" -m pip install --require-hashes --no-deps \
+  -r requirements-ci.lock
+"$lock_review_dir/bin/python" -m pip check
+```
+
+The temporary directory preserves existing environments. The upgrade flag
+advances existing pins. Without it, compilation can retain the old set.
+Review dependency and hash changes before publication. Run the normal gate,
+Python 3.10 compatibility and the Python 3.12 descriptor job afterward. A local
+dependency install does not prove the token-bearing live descriptor check ran.
