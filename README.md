@@ -189,12 +189,11 @@ agentbot memory setup --clone git@github.com:YOUR_USERNAME/agent-memory.git \
 ### Commands and behavior
 
 `agentbot memory status` and `agentbot memory validate` inspect the private
-Markdown memory vault without writing to it. Status keeps each write state on its own
-row: uncommitted changes (working tree), commits not yet pushed (upstream),
-captures queued on this machine (capture queue) and open sync conflicts. The
-last two are counts only; a state file that cannot be read shows as
-unreadable, never as zero. Agentbot never searches for a
-vault; each machine is set up explicitly, from the CLI or the menu's
+Markdown memory vault without writing to it. Status lists uncommitted
+changes, unpushed commits, captures queued on this machine and open sync
+conflicts on separate rows. The last two are counts only; a state file that
+cannot be read shows as unreadable, never as zero. Agentbot never searches for
+a vault; each machine is set up explicitly, from the CLI or the menu's
 **Memory** entry:
 
 ```bash

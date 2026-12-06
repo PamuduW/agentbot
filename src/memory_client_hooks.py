@@ -21,8 +21,7 @@ CHECKPOINT_EVENTS = {
     "cursor": "postToolUse",
     "antigravity": "PreInvocation",
 }
-# Cursor's prompt hook still reaches the model after native /summarize. The brief
-# goes out every PROMPT_INTERVAL-th prompt; sessionStart already covers the first.
+# Cursor's prompt hook still reaches the model after native /summarize.
 PROMPT_EVENTS = {"cursor": "beforeSubmitPrompt"}
 PROMPT_INTERVAL = 5
 
@@ -99,7 +98,6 @@ def adapt(
         )
         text = _memory_text(result["memory"]) + "\n" + memory_session.REMINDER
     elif event == PROMPT_EVENTS.get(client):
-        # Only the counter is kept: the prompt text is never read or stored.
         turn = memory_session.prompt_turn(vault, config_home, client=client, session_id=session)
         if turn % PROMPT_INTERVAL:
             return {}

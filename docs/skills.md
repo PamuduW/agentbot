@@ -208,20 +208,17 @@ for review. The offer-default wording was reviewed at upstream commit
 ## Playwright CLI
 
 `microsoft/playwright-cli` supplies Microsoft's official `playwright-cli` skill
-for opening pages, clicking, filling, asserting and taking screenshots from an
-agent. Dotfiles' optional Playwright CLI component, off by default, owns the
-command, its updates and its browser: its wrapper selects the Chrome headless
-shell and turns off the CLI's npm update notice. Agentbot installs only the
-skill. The CLI's own `install --skills` initializer is not used, because it
-would claim the same skill and download a second browser.
+for driving a browser from an agent. Dotfiles' optional Playwright CLI
+component owns the command, its updates and its browser; Agentbot installs
+only the skill. The CLI's own `install --skills` initializer is not used,
+because it would claim the same skill and download a second browser.
 
 Packaging makes two reviewed changes. The skill's advice to install the CLI
 with `npm install -g` becomes an instruction to stop and name the Dotfiles
-component, and the agent is told to close only its own named sessions. The
-skill's command list and references still show `close-all` and `kill-all`;
-the added sentence tells the agent to use them only when the user asks. A
-local Playwright is used through `npx --no-install`, so npm never downloads
-it. Changed installation advice upstream stops
+component, and a local Playwright is used only through `npx --no-install`. An
+added sentence tells the agent to close only its own named sessions; the
+skill's command list and references still show `close-all` and `kill-all`,
+for use when the user asks. Changed installation advice upstream stops
 preparation for review. A machine without the component still gets the skill;
 the agent then reports the CLI as unavailable rather than installing it.
 

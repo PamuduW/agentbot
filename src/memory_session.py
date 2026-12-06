@@ -9,7 +9,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -77,32 +77,54 @@ def _write_private(path: Path, text: str) -> None:
     write_text_atomic(path, text)
 
 
+RECEIPT_BYTES = 131_072
+PROMPT_COUNT_BYTES = 32_768
+MAX_PROMPT_COUNT = 1_000_000
+
+
+def _load_items(
+    path: Path, max_bytes: int, valid: Callable[[Any], bool], name: str
+) -> dict[str, Any]:
+    """Read one private state map keyed by SHA-256 hex; anything unexpected is refused."""
+    if not (path.exists() or path.is_symlink()):
+        return {}
+    _private(path)
+    if path.stat().st_size > max_bytes:
+        raise memory.MemoryVaultError(f"memory {name} state exceeds its limit")
+    items = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(items, dict)
+        or len(items) > MAX_RECEIPTS
+        or any(not re.fullmatch(r"[a-f0-9]{64}", key) or not valid(item) for key, item in items.items())
+    ):
+        raise memory.MemoryVaultError(f"invalid memory {name} state")
+    return items
+
+
+def _save_items(path: Path, items: dict[str, Any]) -> None:
+    _write_private(path, json.dumps(dict(list(items.items())[-MAX_RECEIPTS:])) + "\n")
+
+
+def _valid_receipt(item: Any) -> bool:
+    return (
+        isinstance(item, dict)
+        and set(item) == {"client", "kind", "state", "time"}
+        and item["client"] in memory_capture.CLIENTS
+        and item["kind"] in ("recall", "checkpoint")
+        and item["state"] == "prepared"
+        and isinstance(item["time"], str)
+        and len(item["time"]) <= 40
+    )
+
+
+def _valid_count(count: Any) -> bool:
+    return type(count) is int and 0 < count < MAX_PROMPT_COUNT
+
+
 def _record(config_home: Path, key: str, client: str, kind: str) -> dict[str, Any]:
     with _locked(config_home) as directory:
         path = directory / "receipts.json"
-        if path.exists() or path.is_symlink():
-            _private(path)
-            if path.stat().st_size > 131_072:
-                raise memory.MemoryVaultError("memory receipts exceed the state limit")
-            items = json.loads(path.read_text(encoding="utf-8"))
-            if (
-                not isinstance(items, dict)
-                or len(items) > MAX_RECEIPTS
-                or any(
-                    not re.fullmatch(r"[a-f0-9]{64}", key)
-                    or not isinstance(item, dict)
-                    or set(item) != {"client", "kind", "state", "time"}
-                    or item["client"] not in memory_capture.CLIENTS
-                    or item["kind"] not in ("recall", "checkpoint")
-                    or item["state"] != "prepared"
-                    or not isinstance(item["time"], str)
-                    or len(item["time"]) > 40
-                    for key, item in items.items()
-                )
-            ):
-                raise memory.MemoryVaultError("invalid memory receipt state")
-        else:
-            items = {}
+        items = _load_items(path, RECEIPT_BYTES, _valid_receipt, "receipt")
         duplicate = key in items
         items.pop(key, None)
         items[key] = {
@@ -111,8 +133,7 @@ def _record(config_home: Path, key: str, client: str, kind: str) -> dict[str, An
             "state": "prepared",
             "time": datetime.now(timezone.utc).isoformat(),
         }
-        items = dict(list(items.items())[-MAX_RECEIPTS:])
-        _write_private(path, json.dumps(items) + "\n")
+        _save_items(path, items)
         return {"id": key, "state": "recorded", "duplicate": duplicate}
 
 
@@ -125,27 +146,10 @@ def prompt_turn(vault: Path, config_home: Path, *, client: str, session_id: str)
     ).hexdigest()
     with _locked(config_home) as directory:
         path = directory / "prompts.json"
-        items: Any = {}
-        if path.exists() or path.is_symlink():
-            _private(path)
-            if path.stat().st_size > 32_768:
-                raise memory.MemoryVaultError("memory prompt counts exceed the state limit")
-            items = json.loads(path.read_text(encoding="utf-8"))
-            if (
-                not isinstance(items, dict)
-                or len(items) > MAX_RECEIPTS
-                or any(
-                    not re.fullmatch(r"[a-f0-9]{64}", name)
-                    or type(count) is not int
-                    or not 0 < count < 1_000_000
-                    for name, count in items.items()
-                )
-            ):
-                raise memory.MemoryVaultError("invalid memory prompt count state")
+        items = _load_items(path, PROMPT_COUNT_BYTES, _valid_count, "prompt count")
         count = items.pop(key, 0) + 1
         items[key] = count
-        items = dict(list(items.items())[-MAX_RECEIPTS:])
-        _write_private(path, json.dumps(items) + "\n")
+        _save_items(path, items)
         return count
 
 
