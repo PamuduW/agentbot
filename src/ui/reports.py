@@ -924,7 +924,9 @@ def print_memory_project_write(result, *, action: str) -> None:
     if state == "preview":
         print_note("Preview only. Rerun with --yes to apply.")
     elif state == "committed-locally":
-        print_note("Committed to the vault locally; it is pushed on the next sync.")
+        sync = result.get("sync") or {}
+        if sync.get("state") != "synced" or sync.get("pending"):
+            print_note("Committed to the vault locally; it is pushed on the next sync.")
     print_rollup(ok=ok, check=check, miss=miss)
 
 

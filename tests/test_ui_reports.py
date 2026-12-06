@@ -23,6 +23,7 @@ from src.ui import (
     print_doctor_summary,
     print_graphify_status,
     print_manual_skill_removal_report,
+    print_memory_project_write,
     print_reconciliation_report,
     print_skill_prune_report,
     print_skills_report,
@@ -833,3 +834,31 @@ class TerminalWidthTests(unittest.TestCase):
             mock.patch("os.open", side_effect=OSError("no tty")),
         ):
             self.assertEqual(80, table.terminal_columns())
+
+
+class MemoryProjectWriteNoteTests(unittest.TestCase):
+    NOTE = "pushed on the next sync"
+
+    def render(self, sync):
+        result = {"state": "committed-locally", "path": "projects/p/notes/n.md"}
+        if sync is not None:
+            result["sync"] = sync
+        out = io.StringIO()
+        with redirect_stdout(out):
+            print_memory_project_write(result, action="add")
+        return out.getvalue()
+
+    def test_no_pending_note_once_the_write_is_synced(self):
+        self.assertNotIn(
+            self.NOTE, self.render({"state": "synced", "applied": 1, "conflicts": 0, "pending": 0})
+        )
+
+    def test_note_stays_when_the_write_is_not_pushed(self):
+        for sync in (
+            {"state": "offline", "pending": 1},
+            {"state": "manual", "pending": 1},
+            {"state": "synced", "pending": 1},
+            None,
+        ):
+            with self.subTest(sync=sync):
+                self.assertIn(self.NOTE, self.render(sync))
