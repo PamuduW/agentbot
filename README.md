@@ -189,7 +189,11 @@ agentbot memory setup --clone git@github.com:YOUR_USERNAME/agent-memory.git \
 ### Commands and behavior
 
 `agentbot memory status` and `agentbot memory validate` inspect the private
-Markdown memory vault without writing to it. Agentbot never searches for a
+Markdown memory vault without writing to it. Status keeps each write state on its own
+row: uncommitted changes (working tree), commits not yet pushed (upstream),
+captures queued on this machine (capture queue) and open sync conflicts. The
+last two are counts only; a state file that cannot be read shows as
+unreadable, never as zero. Agentbot never searches for a
 vault; each machine is set up explicitly, from the CLI or the menu's
 **Memory** entry:
 
@@ -655,8 +659,15 @@ fetch remote changes, save facts or guarantee recall of records omitted by
 the brief budget. Repeated checkpoint reminders are suppressed; the brief is still refreshed
 when an invocation identifier repeats, including across context loss.
 Claude/Codex use their supported session-start compaction events. Cursor's
-`preCompact` is observational; explicit MCP recall remains the recovery path
-until automatic delivery is verified for the installed client.
+`preCompact` is observational. Instead, Cursor's `beforeSubmitPrompt` hook
+sends the same bounded brief on every fifth prompt of a session (the first
+prompt already has the `sessionStart` brief). This hook still reaches the
+model after native `/summarize`. The hook keeps only a per-session prompt
+count in `memory-sessions/prompts.json`, keyed by a hash of the vault, client
+and session; it never stores or uses the prompt. After a summarize, the brief
+can take up to four prompts to return; explicit MCP recall covers that gap.
+Already enrolled Cursor checkouts gain the hook when `agentbot boot` or
+`agentbot resync` runs on them again; both preview the change first.
 Unknown events, bad payloads and unavailable memory fail open with `{}` and a
 sanitized stderr notice. No transcript, prompt or tool-result text is stored.
 No hook grants permissions, blocks a turn, forces continuation or launches a

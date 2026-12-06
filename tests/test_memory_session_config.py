@@ -195,6 +195,29 @@ class SessionConfigTests(WritesTestCase):
                     self.configure(client, "hooks", True)
                 self.assertEqual(before, path.read_bytes())
 
+    def test_cursor_hooks_add_the_prompt_event_and_upgrade_an_older_enrollment(self):
+        path = self.code / ".cursor/hooks.json"
+        current = memory_session_config.prepare(
+            self.a, self.code, self.paths, client="cursor", surface="hooks",
+        ).entries
+        self.assertEqual(["sessionStart", "postToolUse", "beforeSubmitPrompt"], list(current))
+        older = {event: current[event] for event in ("sessionStart", "postToolUse")}
+        path.parent.mkdir()
+        user = {"command": "./user-prompt-hook"}
+        path.write_text(json.dumps({"version": 1, "hooks": {
+            **older, "beforeSubmitPrompt": [user],
+        }}))
+        plan = memory_session_config.prepare(
+            self.a, self.code, self.paths, client="cursor", surface="hooks", previous=older,
+        )
+        self.assertFalse(plan.same)
+        memory_session_config.apply_prepared(plan)
+        hooks = json.loads(path.read_text())["hooks"]
+        self.assertEqual([user, *current["beforeSubmitPrompt"]], hooks["beforeSubmitPrompt"])
+        for event in ("sessionStart", "postToolUse"):
+            self.assertEqual(current[event], hooks[event])
+        self.assertEqual("unchanged", self.configure("cursor", "hooks", True)["state"])
+
     def test_duplicate_json_keys_are_not_silently_discarded(self):
         for surface, name in (("hooks", "hooks.json"), ("mcp", "mcp.json")):
             path = self.code / ".cursor" / name

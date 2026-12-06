@@ -105,8 +105,7 @@ def _merge_hooks(
     if not isinstance(hooks, dict):
         raise memory.MemoryVaultError("memory hooks must be an object")
     desired = {}
-    for event in (memory_client_hooks.START_EVENTS[client],
-                  memory_client_hooks.CHECKPOINT_EVENTS[client]):
+    for event in memory_client_hooks.events(client):
         handler: dict[str, Any] = {
             "command": shlex.join([*command, "--event", event]), "timeout": 10,
         }

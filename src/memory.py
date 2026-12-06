@@ -201,6 +201,9 @@ class VaultStatus:
     errors: int = 0
     warnings: int = 0
     problem: str | None = None
+    # None means the private state could not be read; never shown as zero.
+    queued: int | None = None
+    conflicts: int | None = None
 
 
 # --- Resolution --------------------------------------------------------------
@@ -1211,6 +1214,7 @@ def status(
     for record in report.records:
         if not record.draft:
             counts[record.status] += 1
+    queued, conflicts = _pending_state(root, config_home_for(home, environ))
     return VaultStatus(
         state="ready" if report.valid else "invalid",
         looked_in=looked,
@@ -1223,7 +1227,26 @@ def status(
         errors=len(report.errors),
         warnings=len(report.warnings),
         **git,
+        queued=queued,
+        conflicts=conflicts,
     )
+
+
+def _pending_state(root: Path, config_home: Path) -> tuple[int | None, int | None]:
+    """Counts only: queued captures for this vault and open sync conflicts."""
+    from . import memory_autosync, memory_capture_queue
+
+    queued: int | None
+    conflicts: int | None
+    try:
+        queued = memory_capture_queue.summary(root, config_home)["pending"]
+    except (OSError, MemoryVaultError):
+        queued = None
+    try:
+        conflicts = len(memory_autosync.open_conflicts(root))
+    except (OSError, ValueError, TypeError, MemoryVaultError):
+        conflicts = None
+    return queued, conflicts
 
 
 def _git_state(root: Path) -> dict[str, Any]:
@@ -1262,6 +1285,8 @@ def status_json(item: VaultStatus) -> dict[str, Any]:
         "expired": item.expired,
         "errors": item.errors,
         "warnings": item.warnings,
+        "queued": item.queued,
+        "conflicts": item.conflicts,
         "problem": item.problem,
     }
 

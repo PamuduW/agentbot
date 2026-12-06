@@ -192,6 +192,18 @@ sources:
     skills:
       - archify
 
+  - id: playwright-cli
+    # Microsoft's official skill for driving a browser through playwright-cli.
+    # Dotfiles' optional playwright_cli component (off by default) owns the
+    # command, its updates and the browser choice (the Chrome headless shell);
+    # packaging replaces the skill's `npm install -g` advice with that owner
+    # and limits cleanup to named sessions. The CLI's own `install --skills`
+    # initializer is never used: it would claim the same skill and download a
+    # browser. The MCP alternative stays out.
+    repo: microsoft/playwright-cli
+    skills:
+      - playwright-cli
+
   - id: claudex-loop
     # Claude plans, Codex reviews, for high-consequence plans only, at most two
     # rounds, by hand. codex-review reads its sibling claudex-loop's files, so the two come
