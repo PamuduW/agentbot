@@ -680,6 +680,10 @@ is reported without exposing its contents or deleting the pending input.
 
 `agentbot memory search QUERY`, `memory show PATH`, and `memory brief` read
 validated records straight from the files; there is no index to go stale.
+The long-running memory MCP server re-reads every file on each call but keeps
+an in-process result per file keyed by its exact text, so unchanged files are
+not parsed or scanned again (at most 64 MB of text; nothing is written to
+disk). One-shot CLI commands validate once and are unaffected.
 A record under a project's `notes/` keeps the schema type `project` in its
 file but reads as kind `note` in their output, and `--type note` selects it.
 Only records with no validation or scanner finding are eligible, and proposals
