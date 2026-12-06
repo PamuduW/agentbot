@@ -30,6 +30,8 @@ import os
 import re
 import stat
 import subprocess
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -1027,22 +1029,90 @@ def _check_file(root: Path, relative: str, schema: int, records: list[Record]) -
         return fail(error.rule, error.message)
     except FileNotFoundError:
         return []
+    found, record = _FILE_MEMO.check(schema, relative, text)
+    if record is not None:
+        records.append(record)
+    return list(found)
+
+
+def _check_text(schema: int, relative: str, text: str) -> tuple[list[Finding], Record | None]:
+    """Findings and record for one Markdown file's exact text. Pure."""
+
+    def fail(rule: str, message: str) -> list[Finding]:
+        return [Finding("error", rule, relative, message)]
+
     findings = [] if relative.startswith("exports/") else scan_secrets(relative, text)
     exempt = V3_README_EXEMPT
     if relative in exempt or relative.startswith(UNVALIDATED_PREFIXES):
-        return findings
+        return findings, None
     destination = _destination_v3(relative)
     if destination is None:
-        return [*findings, *fail("MEMORY_LOCATION", "not a location a record may live in")]
+        return [*findings, *fail("MEMORY_LOCATION", "not a location a record may live in")], None
     try:
         fields = _front_matter(text)
     except _Unsafe as error:
-        return [*findings, *fail(error.rule, error.message)]
+        return [*findings, *fail(error.rule, error.message)], None
     check = _RecordCheck(schema, relative, destination)
     record = check.run(fields)
-    if record is not None:
-        records.append(record)
-    return [*findings, *check.findings]
+    return [*findings, *check.findings], record
+
+
+class _FileMemo:
+    """Per-process results keyed by the exact text just read.
+
+    Off by default. The long-running memory server enables it, so a repeated
+    query re-reads every file but skips parsing and scanning unchanged bytes.
+    Results are immutable and the key is the full text, so a hit is exactly
+    what checking those bytes again would return.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[tuple[int, str, str], tuple[tuple[Finding, ...], Record | None]]
+        self._entries = OrderedDict()
+        self._bytes = 0
+        self.max_bytes = 0
+
+    def configure(self, max_bytes: int) -> None:
+        with self._lock:
+            self.max_bytes = max_bytes
+            self._entries.clear()
+            self._bytes = 0
+
+    def check(
+        self, schema: int, relative: str, text: str
+    ) -> tuple[tuple[Finding, ...], Record | None]:
+        key = (schema, relative, text)
+        if self.max_bytes:
+            with self._lock:
+                hit = self._entries.get(key)
+                if hit is not None:
+                    self._entries.move_to_end(key)
+                    return hit
+        findings, record = _check_text(schema, relative, text)
+        result = (tuple(findings), record)
+        size = len(relative) + len(text)
+        if self.max_bytes and size <= self.max_bytes:
+            with self._lock:
+                if key not in self._entries:
+                    self._entries[key] = result
+                    self._bytes += size
+                while self._bytes > self.max_bytes:
+                    (_, old_relative, old_text), _ = self._entries.popitem(last=False)
+                    self._bytes -= len(old_relative) + len(old_text)
+        return result
+
+
+_FILE_MEMO = _FileMemo()
+FILE_MEMO_DEFAULT_BYTES = 64 * 1024 * 1024
+
+
+def enable_file_check_memo(max_bytes: int = FILE_MEMO_DEFAULT_BYTES) -> None:
+    _FILE_MEMO.configure(max_bytes)
+
+
+def disable_file_check_memo() -> None:
+    _FILE_MEMO.configure(0)
 
 
 # --- Review dates ------------------------------------------------------------

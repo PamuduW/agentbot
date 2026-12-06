@@ -278,6 +278,8 @@ def build_memory_server(facade: MemoryMcp) -> Server[None]:
 
 
 async def run_stdio(facade: MemoryMcp) -> None:
+    # Each query re-reads the vault; unchanged bytes skip re-parsing here.
+    memory.enable_file_check_memo()
     server = build_memory_server(facade)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())

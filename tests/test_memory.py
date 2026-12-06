@@ -249,6 +249,57 @@ class ResolutionTests(MemoryTestCase):
         self.assertEqual("broken", status.state)
 
 
+class FileCheckMemoTests(MemoryTestCase):
+    """The long-running memory server skips re-parsing unchanged bytes only."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        memory.enable_file_check_memo()
+        self.addCleanup(memory.disable_file_check_memo)
+        self.vault = v3_vault(self.tmp / "v")
+        self.vault.write("core/lessons/a.md", note(v3("lesson", ID_A, "global")))
+
+    def parses(self) -> int:
+        real = memory._front_matter
+        calls = 0
+
+        def counting(text: str):
+            nonlocal calls
+            calls += 1
+            return real(text)
+
+        with patch.object(memory, "_front_matter", counting):
+            report = memory.validate(self.vault.root)
+        self.last = report
+        return calls
+
+    def test_unchanged_bytes_are_not_parsed_again_and_results_match(self) -> None:
+        first = self.parses()
+        self.assertGreater(first, 0)
+        records, findings = self.last.records, self.last.findings
+        self.assertEqual(0, self.parses())
+        self.assertEqual((records, findings), (self.last.records, self.last.findings))
+
+    def test_changed_bytes_are_checked_even_at_the_same_size(self) -> None:
+        self.parses()
+        path = "core/lessons/a.md"
+        original = (self.vault.root / path).read_text()
+        changed = original.replace("Body", "Bxdy")
+        self.assertEqual(len(original), len(changed))
+        self.vault.write(path, changed + f"{FAKE_GITHUB_TOKEN}\n")
+        self.assertEqual(1, self.parses())
+        self.assertIn("SECRET_GITHUB_CLASSIC_TOKEN", {f.rule for f in self.last.findings})
+
+    def test_memo_is_bounded_and_off_by_default(self) -> None:
+        full = self.parses()
+        memory.enable_file_check_memo(max_bytes=1)
+        self.parses()
+        self.assertEqual(full, self.parses())
+        memory.disable_file_check_memo()
+        self.parses()
+        self.assertEqual(full, self.parses())
+
+
 class ValidationTests(MemoryTestCase):
     def test_collection_values_in_scalar_metadata_report_findings_without_echoing_values(self) -> None:
         vault = v3_vault(self.tmp / "v")

@@ -281,3 +281,21 @@ class MemoryMcpTests(WritesTestCase):
                 self.assertIn("9553", result.content[0].text)
 
         asyncio.run(round_trip())
+
+
+class StdioMemoTests(WritesTestCase):
+    def test_the_stdio_server_enables_the_file_check_memo(self) -> None:
+        self.addCleanup(memory.disable_file_check_memo)
+        seen = []
+
+        class Done(Exception):
+            pass
+
+        def stop(*_args, **_kwargs):
+            seen.append(memory._FILE_MEMO.max_bytes)
+            raise Done
+
+        with patch.object(memory_mcp, "build_memory_server", side_effect=stop):
+            with self.assertRaises(Done):
+                asyncio.run(memory_mcp.run_stdio(object()))  # type: ignore[arg-type]
+        self.assertEqual([memory.FILE_MEMO_DEFAULT_BYTES], seen)

@@ -19,7 +19,9 @@ one place. Run it every few weeks.
 1. **Choose and confirm the agent.** Claude Code (`claude`), Codex (`codex`),
    or Cursor CLI (`cursor`). Antigravity (`agy`) is refused until it has an
    enforceable read-only boundary: plan mode alone does not restrict its tool
-   permissions. Each supported CLI is looked for only where Dotfiles installs
+   permissions. Re-tested on December 6, 2026 with `agy` 1.5.25:
+   `agy --mode plan --sandbox -p` in a disposable folder still created and
+   edited files, ran a writing shell command, and wrote outside its folder. Each supported CLI is looked for only where Dotfiles installs
    it, under `~/.local/bin`, never on `PATH`:
    inside WSL, `cursor` on `PATH` is the Windows editor. A CLI that is not
    installed is reported, never swapped for another. The choice is remembered
