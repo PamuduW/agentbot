@@ -174,6 +174,7 @@ class MemoryMcpTests(WritesTestCase):
             result, data = self.call(facade, "memory_capture", FACT)
         self.assertFalse(result.is_error)
         self.assertEqual(("queued", False), (data["state"], data["saved"]))
+        self.assertEqual("io-30", data["reason"])
         self.assertNotIn("private failure", json.dumps(data))
         self.assertEqual(head, self.head(self.a))
         with patch.object(

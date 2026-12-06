@@ -20,7 +20,9 @@ is disposable output, never a second authority.
 
 from __future__ import annotations
 
+import itertools
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -65,7 +67,8 @@ BRIEF_ITEM_TOKENS = 300
 PROJECT_SHARE = 0.65
 DUPLICATE_SIMILARITY = 0.8
 
-WORD = re.compile(r"[a-z0-9]+")
+# Scripts written without spaces between words are matched by character pairs.
+UNSPACED = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f]")
 
 
 def estimate_tokens(text: str) -> int:
@@ -206,8 +209,38 @@ def candidates(
     return eligible, summary
 
 
+def _words(text: str) -> list[str]:
+    words: list[str] = []
+    current: list[str] = []
+    for char in text:
+        kind = unicodedata.category(char)[0]
+        if kind in "LN" or (kind == "M" and current):
+            current.append(char)
+        elif current:
+            words.append("".join(current))
+            current = []
+    if current:
+        words.append("".join(current))
+    return words
+
+
 def _terms(text: str) -> set[str]:
-    return set(WORD.findall(text.lower()))
+    """Letter and digit runs in any script; ASCII text gives the same terms as [a-z0-9]+."""
+    terms: set[str] = set()
+    for word in _words(unicodedata.normalize("NFKC", text).casefold()):
+        if UNSPACED.search(word):
+            chars = [c for c in word if unicodedata.category(c)[0] != "M"]
+            terms.update(
+                chars if len(chars) == 1 else (a + b for a, b in itertools.pairwise(chars))
+            )
+            continue
+        terms.add(word)
+        plain = "".join(
+            c for c in unicodedata.normalize("NFKD", word) if not unicodedata.combining(c)
+        )
+        if plain != word and all(ord(c) < 0x530 for c in plain):
+            terms.add(plain)
+    return terms
 
 
 def _similar(first: Record, second: Record) -> bool:

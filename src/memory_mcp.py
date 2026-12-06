@@ -240,7 +240,8 @@ class MemoryMcp:
                 "receipt": event["receipt"],
                 "sync": self._sync(),
             }
-        return {**queued, "saved": False, "reason": event["state"] if event else "delivery-pending"}
+        reason = (event["reason"] or event["state"]) if event else "delivery-pending"
+        return {**queued, "saved": False, "reason": reason}
 
     def _execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name in {"memory_brief", "memory_search", "memory_show"}:

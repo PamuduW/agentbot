@@ -169,6 +169,52 @@ class CaptureQueueTests(WritesTestCase):
         self.assertEqual(head, self.head(self.a))
         self.assertEqual(1, self.drain()["committed"])
 
+    def test_refused_retry_reports_a_content_free_reason_code(self):
+        self.enqueue()
+        for message, reason in (
+            ("capture blocked by secret scanner", "secret-blocked"),
+            ("capture event already exists with a different payload", "payload-conflict"),
+            ("project alpha has 64 live records (limit 64); run maintain", "record-limit"),
+            ("project writes are turned off (FLAG); reads still work", "writes-disabled"),
+            ("capture project identity changed", "project-changed"),
+            ("another Agentbot memory operation is still running on this vault", "vault-busy"),
+            ("projects/alpha/notes/x.md was not written: MEMORY_DATE: private text; "
+             "MEMORY_TAG: more private text", "invalid-record:MEMORY_DATE,MEMORY_TAG"),
+            ("unexpected private text", "request-or-vault-unavailable"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                patch.object(memory_capture, "save", side_effect=memory.MemoryVaultError(message)),
+            ):
+                result = self.drain()
+                status = memory_capture_queue.status(self.a, self.code, self.config)
+                self.assertEqual(reason, result["events"][0]["reason"])
+                self.assertEqual(reason, status["events"][0]["reason"])
+                self.assertNotIn("private text", json.dumps([result, status]))
+
+    def test_duplicate_text_and_expired_dates_are_named_on_retry(self):
+        self.enqueue()
+        memory_project_writes.add(
+            self.a, self.code, self.config, kind="note", title="Other title",
+            body="Fixture queue endpoint.",
+        )
+        self.assertEqual("duplicate-text", self.drain()["events"][0]["reason"])
+
+        later = "81ff7bb9-b4ca-4195-9179-d68d3c577d20"
+        with (
+            patch.object(memory_capture_queue, "datetime") as queue_clock,
+            patch.object(memory_project_writes, "datetime") as write_clock,
+        ):
+            queue_clock.now.return_value = write_clock.now.return_value = datetime(
+                2026, 10, 22, tzinfo=timezone.utc
+            )
+            self.enqueue(event_id=later, body="Dated fixture.", valid_until="2026-10-22")
+        dated = memory_capture_queue.status(self.a, self.code, self.config)["events"][1]
+        with patch.object(memory, "utc_today", return_value="2026-10-23"):
+            result = self.drain(queue_id=dated["queue_id"])
+        self.assertEqual("invalid-record:MEMORY_DATE", result["events"][0]["reason"])
+        self.assertNotIn("Dated fixture", json.dumps(result))
+
     def test_crash_after_commit_before_dequeue_retries_the_original_event(self):
         self.enqueue()
         original = memory_capture_queue._write

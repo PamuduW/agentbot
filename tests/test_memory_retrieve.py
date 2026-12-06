@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import tempfile
 import unittest
 from collections import Counter
@@ -234,6 +235,39 @@ class ScopeAndLifecycleTests(RetrieveTestCase):
         path.write_text(original + "\nUnique durable fact: kestrelamber782.\n")
         result = self.search("kestrelamber782", project=HOT, limit=3)
         self.assertEqual([oldest.id], [hit.record.id for hit in result.hits])
+
+    def test_non_ascii_facts_are_found_by_their_own_words(self) -> None:
+        records = [
+            r
+            for r in memory.validate(self.root).records
+            if r.path.startswith(f"projects/{HOT}/notes/")
+        ]
+        facts = (
+            "受付の挨拶は「いらっしゃいませ」です。",
+            "Офис в Москве открыт.",
+            "Plat signature : crème brûlée.",
+            "කොළඹ කාර්යාලය විවෘතයි.",
+        )
+        for record, fact in zip(records, facts, strict=False):
+            path = self.root / record.path
+            original = path.read_text()
+            self.addCleanup(path.write_text, original)
+            path.write_text(original + f"\n{fact}\n")
+        for record, query in zip(
+            records, ("いらっしゃいませ", "москве", "creme brulee", "කොළඹ"), strict=False
+        ):
+            with self.subTest(query=query):
+                result = self.search(query, project=HOT, limit=3)
+                self.assertEqual([record.id], [hit.record.id for hit in result.hits])
+
+    def test_ascii_terms_are_unchanged_by_unicode_tokenizing(self) -> None:
+        for text in ("MEMORY_DATE fr-CA v3.12 node-22 a_b", "Deploy Pipeline, lesson 7!"):
+            with self.subTest(text=text):
+                self.assertEqual(set(re.findall(r"[a-z0-9]+", text.lower())), retrieve._terms(text))
+        self.assertEqual({"naïve", "naive"}, retrieve._terms("NAÏVE"))
+        self.assertEqual({"strasse"}, retrieve._terms("STRASSE") & retrieve._terms("Straße"))
+        self.assertEqual({"東京", "京駅"}, retrieve._terms("東京駅"))
+        self.assertEqual({"file"}, retrieve._terms("ﬁle"))
 
     def test_filters_and_provenance(self) -> None:
         result = self.search(project=HOT, kind="decision")

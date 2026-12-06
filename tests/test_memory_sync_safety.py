@@ -174,18 +174,25 @@ class ManualEditRaceTests(SafetyTestCase):
         self.assertEqual([], sync.pending(self.a))
         self.assertFalse((sync._state(self.a) / "checkout.json").exists())
 
-    def test_conversion_attributes_pause_only_affected_paths(self) -> None:
+    def test_byte_changing_attributes_pause_only_affected_paths(self) -> None:
         attrs = self.a / ".git/info/attributes"
         rel = at("hot", "lessons/l0.md")
         original = (self.a / rel).read_bytes()
-        for attribute in ("text", "-text", "crlf", "eol=lf", "filter=custom", "ident",
-                          "working-tree-encoding=UTF-8"):
+        for attribute in ("filter=custom", "ident", "working-tree-encoding=UTF-8"):
             with self.subTest(attribute=attribute):
                 attrs.write_text(f"{rel} {attribute}\n")
                 with self.assertRaisesRegex(MemoryVaultError, "attributes"):
                     self.put(self.a, "hot", "lessons/l0.md", "agent")
                 self.assertEqual(original, (self.a / rel).read_bytes())
                 self.assertEqual([], sync.pending(self.a))
+        # Line-ending rules that leave LF content unchanged do not pause publication.
+        for attribute in ("text", "-text", "crlf", "eol=lf"):
+            with self.subTest(attribute=attribute):
+                attrs.write_text(f"{rel} {attribute}\n")
+                op = self.put(self.a, "hot", "lessons/l0.md", f"raw {attribute}")
+                self.assertEqual(record(rel, f"raw {attribute}"), (self.a / rel).read_bytes())
+                self.assertEqual(self.fleet.head(self.a), op.commit)
+        attrs.write_text(f"{rel} filter=custom\n")
         other = at("hot", "lessons/l1.md")
         op = self.put(self.a, "hot", "lessons/l1.md", "permitted")
         self.assertEqual(record(other, "permitted"), (self.a / other).read_bytes())

@@ -517,6 +517,106 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class CheckoutAttributeTests(WritesTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # A developer's global core.eol or attributes must not decide these results.
+        empty = self.tmp / "empty-gitconfig"
+        empty.write_text("")
+        patcher = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(empty)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def attributes(self, rule: str) -> None:
+        (self.a / ".gitattributes").write_text(rule + "\n")
+        git(self.a, "add", ".gitattributes")
+        git(self.a, "commit", "-qm", "attributes")
+
+    def add(self) -> dict:
+        return writes.add(
+            self.a, self.code, self.config, kind="note", title="Attribute probe", body="Raw body."
+        )
+
+    def test_line_ending_rules_that_keep_raw_bytes_allow_writes(self) -> None:
+        for rule in ("*.md text eol=lf", "* text=auto", "*.md -text", "*.md text"):
+            with self.subTest(rule=rule):
+                self.setUp()
+                self.attributes(rule)
+                path = self.a / self.add()["path"]
+                blob = git(self.a, "rev-parse", f"HEAD:{path.relative_to(self.a)}").strip()
+                raw = subprocess.run(
+                    [*GIT, "-C", str(self.a), "cat-file", "blob", blob],
+                    check=True, capture_output=True,
+                ).stdout
+                self.assertEqual(raw, path.read_bytes())
+                self.assertEqual("", git(self.a, "status", "--porcelain"))
+                self.valid(self.a)
+
+    def test_rules_that_would_change_checkout_bytes_are_refused_cleanly(self) -> None:
+        for rule in ("*.md eol=crlf", "*.md text eol=crlf", "*.md filter=probe", "*.md ident"):
+            with self.subTest(rule=rule):
+                self.setUp()
+                self.attributes(rule)
+                head = self.head(self.a)
+                with self.assertRaisesRegex(
+                    memory.MemoryVaultError, "requires raw files|checkout filters changed"
+                ):
+                    self.add()
+                self.assertEqual(head, self.head(self.a))
+                self.assertFalse((sync._state(self.a) / "checkout.json").exists())
+                self.assertEqual("", git(self.a, "status", "--porcelain"))
+
+
+    def test_configured_crlf_checkout_is_refused_even_without_an_eol_rule(self) -> None:
+        self.attributes("*.md text")
+        git(self.a, "config", "core.eol", "crlf")
+        head = self.head(self.a)
+        with self.assertRaisesRegex(
+            memory.MemoryVaultError, "requires raw files|checkout filters changed"
+        ):
+            self.add()
+        self.assertEqual(head, self.head(self.a))
+        self.assertFalse((sync._state(self.a) / "checkout.json").exists())
+
+    def blob(self, data: bytes) -> str:
+        return subprocess.run(
+            [*GIT, "-C", str(self.a), "hash-object", "-w", "--stdin"],
+            input=data, check=True, capture_output=True,
+        ).stdout.decode().strip()
+
+    def test_carriage_returns_pause_only_where_git_may_convert_them(self) -> None:
+        png = b"\x89PNG\r\n\x1a\n\x00binary"
+        cases = (
+            ("*.png binary", png, False),
+            ("*.png -text", png, False),
+            ("* text=auto", png, True),
+            ("*.png text", b"a\r\nb\r\n", True),
+            ("*.png text", b"a\nb\n", False),
+        )
+        for rule, data, pauses in cases:
+            with self.subTest(rule=rule, data=data):
+                self.setUp()
+                self.attributes(rule)
+                blob, text = self.blob(data), self.blob(b"plain\n")
+                changed = {"x.png": ("100644", blob)}
+                self.assertEqual(
+                    pauses, sync._has_checkout_attributes(
+                        self.a, {"x.png": ("100644", text)}, changed)
+                )
+                for before, after in (
+                    ({"x.png": ("000000", "0" * 40)}, changed),
+                    (changed, {"x.png": ("000000", "0" * 40)}),
+                ):
+                    self.assertEqual(pauses, sync._has_checkout_attributes(self.a, before, after))
+
+    def test_attribute_file_changes_always_pause(self) -> None:
+        blob = self.blob(b"* text\n")
+        for name in (".gitattributes", "projects/alpha/.gitattributes", ".GitAttributes"):
+            with self.subTest(name=name):
+                self.assertTrue(sync._has_checkout_attributes(
+                    self.a, {name: ("000000", "0" * 40)}, {name: ("100644", blob)}))
+
+
 class CommitSubjectTests(WritesTestCase):
     def test_subjects_name_the_changed_record(self) -> None:
         added = writes.add(self.a, self.code, self.config, kind="lesson", title="Named", body="n")

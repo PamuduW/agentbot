@@ -12,7 +12,8 @@ Nothing here writes to the vault. Reads refuse symlinks at every component,
 are bounded, and require UTF-8. Findings carry relative paths, rule IDs and
 line numbers only: never a note body, a field value, or a matched secret.
 
-Resolution: Agentbot never searches for a vault. First valid wins:
+Resolution: Agentbot never searches for a vault. First valid wins, but an
+override that names no vault is an error rather than a fall back:
 
 1. ``AGENTBOT_MEMORY_ROOT``  already resolved by an entrypoint (hooks, tests)
 2. ``AGENTBOT_MEMORY_DIR``   an operator naming the checkout outright
@@ -248,6 +249,15 @@ def find_vault(
     for candidate in looked:
         if _is_vault(candidate):
             return candidate, tuple(looked)
+    if looked:
+        # A named override never falls back: a failed restore or a moved
+        # checkout would otherwise be reported as the configured live vault.
+        env = os.environ if environ is None else environ
+        names = [n for n in ("AGENTBOT_MEMORY_ROOT", "AGENTBOT_MEMORY_DIR") if env.get(n)]
+        raise MemoryVaultError(
+            f"{' and '.join(names)} names {', '.join(map(str, looked))}, which is not an "
+            "Agentbot memory vault; fix or unset it to use the configured vault"
+        )
     settings = config_home or config_home_for(home, environ)
     looked.append(config_path(settings))
     return configured_vault(settings), tuple(looked)
@@ -394,7 +404,19 @@ def _listed_paths(root: Path, index: Path | None = None, *, others: bool = True)
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """SafeLoader that leaves dates as strings, so they are checked here."""
+    """SafeLoader that leaves dates as strings and refuses anchors, aliases and tags.
+
+    The composer takes every event of the document through get_event, so one
+    pass checks the events, builds the node tree and constructs the data.
+    """
+
+    def get_event(self) -> yaml.Event:
+        event = super().get_event()
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+            raise _Unsafe("MEMORY_YAML", "YAML anchors and aliases are not allowed")
+        if getattr(event, "tag", None) is not None:
+            raise _Unsafe("MEMORY_YAML", "explicit YAML tags are not allowed")
+        return event
 
 
 _StrictLoader.yaml_implicit_resolvers = {
@@ -425,20 +447,19 @@ def _front_matter(text: str) -> dict[str, Any]:
 
 
 def _load_strict(block: str) -> dict[str, Any]:
-    for event in yaml.parse(block, Loader=_StrictLoader):
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise _Unsafe("MEMORY_YAML", "YAML anchors and aliases are not allowed")
-        if getattr(event, "tag", None) is not None:
-            raise _Unsafe("MEMORY_YAML", "explicit YAML tags are not allowed")
-    node = yaml.compose(block, Loader=_StrictLoader)
-    if not isinstance(node, yaml.MappingNode):
-        raise _Unsafe("MEMORY_YAML", "front matter must be a mapping")
-    if not all(isinstance(key, yaml.ScalarNode) for key, _ in node.value):
-        raise _Unsafe("MEMORY_YAML", "every key must be a string")
-    keys = [key.value for key, _ in node.value]
-    if len(keys) != len(set(keys)):
-        raise _Unsafe("MEMORY_YAML", "duplicate front-matter key")
-    data = yaml.load(block, Loader=_StrictLoader)
+    loader = _StrictLoader(block)
+    try:
+        node = loader.get_single_node()
+        if not isinstance(node, yaml.MappingNode):
+            raise _Unsafe("MEMORY_YAML", "front matter must be a mapping")
+        if not all(isinstance(key, yaml.ScalarNode) for key, _ in node.value):
+            raise _Unsafe("MEMORY_YAML", "every key must be a string")
+        keys = [key.value for key, _ in node.value]
+        if len(keys) != len(set(keys)):
+            raise _Unsafe("MEMORY_YAML", "duplicate front-matter key")
+        data = loader.construct_document(node)
+    finally:
+        loader.dispose()
     if not all(isinstance(key, str) for key in data):
         raise _Unsafe("MEMORY_YAML", "every key must be a string")
     return data
