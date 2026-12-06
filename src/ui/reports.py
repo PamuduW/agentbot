@@ -642,6 +642,14 @@ def _memory_upstream(status) -> tuple[str, str, str]:
     return ("Upstream", f"{status.ahead} ahead, {status.behind} behind", "check")
 
 
+def _memory_pending(label: str, count: int | None, word: str, action: str) -> tuple[str, str, str]:
+    if count is None:
+        return (label, "unreadable; inspect it privately", "warn")
+    if count == 0:
+        return (label, f"none {word}", "ok")
+    return (label, f"{count} {word}; {action}", "check")
+
+
 def print_memory_status(status) -> None:
     """Render where the vault is, its schema, Git state, and validation totals."""
     print_header("Memory", "Agentbot › Memory › Status")
@@ -669,6 +677,8 @@ def print_memory_status(status) -> None:
                 "ok" if changed == 0 else "check",
             ),
             _memory_upstream(status),
+            _memory_pending("Capture queue", status.queued, "queued", "run agentbot memory capture-queue drain"),
+            _memory_pending("Conflicts", status.conflicts, "open", "run agentbot memory conflict list"),
             ("Records", records, "info"),
             ("Proposals", f"{status.drafts} open", "info"),
             (

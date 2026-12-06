@@ -483,6 +483,31 @@ git() {
             self.install("jeffallan/claude-skills", ["devops-engineer"])
         self.assertFalse(self.lock.exists())
 
+    def test_playwright_skill_names_its_owner_instead_of_a_global_install(self):
+        install = (
+            "When local version is available, use `npx playwright cli` in all commands. Otherwise, "
+            "install `playwright-cli` as a global command:\n\n```bash\n"
+            "npm install -g @playwright/cli@latest\n```"
+        )
+        self.write("SKILL.md", "---\nname: playwright-cli\n---\n## Installation\n\n" + install + "\n")
+        source = SkillSourceEntry(id="playwright-cli", repo="microsoft/playwright-cli",
+                                  skills=["playwright-cli"])
+        with prepared_checkout(source, self.checkout, "a" * 40) as prepared:
+            text = (prepared / "SKILL.md").read_text()
+            self.assertNotIn("npm install -g @playwright/cli", text.replace("Never install it with `npm install -g`", ""))
+            self.assertIn("optional Playwright CLI component", text)
+            self.assertIn("-s=NAME close", text)
+        self.assertIn("npm install -g @playwright/cli@latest", (self.checkout / "SKILL.md").read_text())
+
+    def test_changed_playwright_install_advice_is_refused(self):
+        self.write("SKILL.md", "---\nname: playwright-cli\n---\nnpx playwright install\n")
+        source = SkillSourceEntry(id="playwright-cli", repo="microsoft/playwright-cli",
+                                  skills=["playwright-cli"])
+        with self.assertRaisesRegex(ValueError, "installation instructions changed"), prepared_checkout(
+            source, self.checkout, "a" * 40,
+        ):
+            self.fail("unreviewed install advice must not reach installation")
+
     def test_archify_previous_reviewed_pin_remains_packageable(self):
         instruction = (
             "to the global rules file of the current agent (such as `~/.claude/CLAUDE.md`, "

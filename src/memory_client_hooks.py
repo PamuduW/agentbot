@@ -21,6 +21,15 @@ CHECKPOINT_EVENTS = {
     "cursor": "postToolUse",
     "antigravity": "PreInvocation",
 }
+# Cursor's prompt hook still reaches the model after native /summarize. The brief
+# goes out every PROMPT_INTERVAL-th prompt; sessionStart already covers the first.
+PROMPT_EVENTS = {"cursor": "beforeSubmitPrompt"}
+PROMPT_INTERVAL = 5
+
+
+def events(client: str) -> tuple[str, ...]:
+    prompt = PROMPT_EVENTS.get(client)
+    return (START_EVENTS[client], CHECKPOINT_EVENTS[client], *((prompt,) if prompt else ()))
 
 
 def _bound_checkout(checkout: Path, payload: dict[str, Any], client: str) -> None:
@@ -66,7 +75,7 @@ def adapt(
     event: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
-    if client not in START_EVENTS or event not in {START_EVENTS[client], CHECKPOINT_EVENTS[client]}:
+    if client not in START_EVENTS or event not in events(client):
         raise memory.MemoryVaultError("unsupported memory hook event")
     if not isinstance(payload, dict) or payload.get("hook_event_name", event) != event:
         raise memory.MemoryVaultError("invalid memory hook payload")
@@ -89,6 +98,16 @@ def adapt(
             vault, checkout, config_home, client=client, session_id=session, event_id=source
         )
         text = _memory_text(result["memory"]) + "\n" + memory_session.REMINDER
+    elif event == PROMPT_EVENTS.get(client):
+        # Only the counter is kept: the prompt text is never read or stored.
+        turn = memory_session.prompt_turn(vault, config_home, client=client, session_id=session)
+        if turn % PROMPT_INTERVAL:
+            return {}
+        result = memory_session.recall(
+            vault, checkout, config_home, client=client, session_id=session,
+            event_id=hashlib.sha256(f"{event}:{turn}".encode()).hexdigest(),
+        )
+        text = _memory_text(result["memory"])
     else:
         if client == "antigravity":
             invocation = payload.get("invocationNum")

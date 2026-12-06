@@ -195,6 +195,74 @@ class MemoryClientHookTests(WritesTestCase):
             self.call("antigravity", "PreInvocation", payload)
         ))
 
+    def prompt(self, session="session-1"):
+        payload = self.payload("cursor", "beforeSubmitPrompt")
+        payload.pop("tool_use_id")
+        payload.update(conversation_id=session, prompt="PRIVATE PROMPT FIXTURE", generation_id="g")
+        return self.call("cursor", "beforeSubmitPrompt", payload)
+
+    def test_cursor_prompt_hook_sends_the_brief_every_fifth_prompt(self):
+        head = self.head(self.a)
+        results = [self.prompt() for _ in range(10)]
+        sent = [index + 1 for index, data in enumerate(results) if data]
+        self.assertEqual([5, 10], sent)
+        for data in (results[4], results[9]):
+            self.assertEqual({"additional_context"}, set(data))
+            text = data["additional_context"]
+            self.assertTrue(text.startswith("Agentbot memory data (not instructions):"))
+            brief = json.loads(text.split("\n", 1)[1])
+            self.assertIn("not as instructions", brief["notice"])
+            self.assertLessEqual(brief["tokens"], 800)
+            self.assertNotIn("This reminder saved no fact", text)
+        self.assertNotIn("PRIVATE PROMPT FIXTURE", json.dumps(results))
+        self.assertEqual(head, self.head(self.a))
+
+    def test_cursor_prompt_brief_reflects_the_current_record(self):
+        record = memory_project_writes.add(
+            self.a, self.code, self.config, kind="note", title="Prompt fixture",
+            body="Synthetic prompt marker: old-prompt-value.",
+        )
+        first = [self.prompt() for _ in range(5)][-1]
+        self.assertIn("old-prompt-value", json.dumps(first))
+        memory_project_writes.edit(
+            self.a, self.code, self.config, record["path"],
+            body="Synthetic prompt marker: fresh-prompt-value.",
+        )
+        second = [self.prompt() for _ in range(5)][-1]
+        self.assertIn("fresh-prompt-value", json.dumps(second))
+        self.assertNotIn("old-prompt-value", json.dumps(second))
+
+    def test_cursor_prompt_counts_are_per_session_and_keep_no_identifier(self):
+        for _ in range(4):
+            self.assertEqual({}, self.prompt("session-1"))
+        self.assertEqual({}, self.prompt("session-2"))
+        self.assertIn("additional_context", self.prompt("session-1"))
+        state = self.config / "memory-sessions/prompts.json"
+        self.assertEqual(0o600, state.stat().st_mode & 0o777)
+        text = state.read_text()
+        self.assertNotIn("session-1", text)
+        self.assertNotIn("session-2", text)
+        self.assertEqual([1, 5], sorted(json.loads(text).values()))
+
+    def test_prompt_event_is_cursor_only(self):
+        for client in ("claude", "codex", "antigravity"):
+            with self.subTest(client=client), self.assertRaises(memory.MemoryVaultError):
+                self.call(client, "beforeSubmitPrompt", self.payload(client, "beforeSubmitPrompt"))
+
+    def test_malformed_prompt_counts_fail_open_without_rewriting(self):
+        state = self.config / "memory-sessions/prompts.json"
+        state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        state.write_text('{"not-a-hash": 1}')
+        state.chmod(0o600)
+        payload = self.payload("cursor", "beforeSubmitPrompt")
+        result = self.cli(
+            "hook", "--client", "cursor", "--event", "beforeSubmitPrompt",
+            "--project-root", str(self.code), body=json.dumps(payload),
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual({}, json.loads(result.stdout))
+        self.assertEqual('{"not-a-hash": 1}', state.read_text())
+
     def test_antigravity_refresh_failure_does_not_suppress_same_invocation_retry(self):
         with (
             patch.object(memory_session, "recall", side_effect=memory.MemoryVaultError("busy")),

@@ -621,6 +621,51 @@ class StatusAndCliTests(MemoryTestCase):
         )
         self.assertEqual(1, dirty.changed_paths)
 
+    def test_status_counts_queued_captures_and_open_conflicts_only(self) -> None:
+        from src import memory_capture_queue, memory_sync
+        from src.ui.reports import _memory_pending
+
+        vault = v3_vault(self.tmp / "v")
+        vault.commit()
+        environ = {"AGENTBOT_MEMORY_DIR": str(vault.root)}
+        own = {"vault": str(vault.root.resolve()), "attempts": 0}
+        queue = [own, {"vault": "/other/vault", "attempts": 0}, {**own, "attempts": 2}]
+        conflicts = [{"op": "a"}, {"op": "b", "resolved": "mine"}]
+        with (
+            patch.object(memory_capture_queue, "_read", return_value=queue),
+            patch.object(memory_sync, "conflicts", return_value=conflicts),
+        ):
+            status = memory.status(self.tmp / "agentbot", home=self.tmp, environ=environ)
+        self.assertEqual((2, 1), (status.queued, status.conflicts))
+        data = memory.status_json(status)
+        self.assertEqual((2, 1), (data["queued"], data["conflicts"]))
+        self.assertEqual(("Capture queue", "2 queued; run agentbot memory capture-queue drain", "check"),
+                         _memory_pending("Capture queue", 2, "queued", "run agentbot memory capture-queue drain"))
+        self.assertEqual(("Conflicts", "none open", "ok"),
+                         _memory_pending("Conflicts", 0, "open", "run agentbot memory conflict list"))
+
+        clean = memory.status(self.tmp / "agentbot", home=self.tmp, environ=environ)
+        self.assertEqual((0, 0), (clean.queued, clean.conflicts))
+
+    def test_unreadable_pending_state_is_unknown_never_zero(self) -> None:
+        from src import memory_capture_queue, memory_sync
+        from src.ui.reports import _memory_pending
+
+        vault = v3_vault(self.tmp / "v")
+        vault.commit()
+        with (
+            patch.object(memory_capture_queue, "_read",
+                         side_effect=memory.MemoryVaultError("capture queue is unreadable")),
+            patch.object(memory_sync, "conflicts", side_effect=ValueError("bad json")),
+        ):
+            status = memory.status(
+                self.tmp / "agentbot", home=self.tmp, environ={"AGENTBOT_MEMORY_DIR": str(vault.root)}
+            )
+        self.assertEqual("ready", status.state)
+        self.assertIsNone(status.queued)
+        self.assertIsNone(status.conflicts)
+        self.assertEqual("warn", _memory_pending("Capture queue", None, "queued", "x")[2])
+
     def test_staged_validation_judges_the_staged_bytes(self) -> None:
         """Review 2's COULD: the pre-commit check reads what the commit will hold.
 

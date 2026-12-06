@@ -41,6 +41,7 @@ _SUPPORT: dict[str, dict[str, tuple[str, ...]]] = {
     "nykooi1/vibe-wise": {"reset": ()},
     "jeffallan/claude-skills": {"devops-engineer": ()},
     "tt-a1i/archify": {"archify": ()},
+    "microsoft/playwright-cli": {"playwright-cli": ()},
 }
 
 
@@ -203,6 +204,16 @@ cat > .github/workflows/ci.yml'''),
 }
 
 
+_PLAYWRIGHT_GLOBAL_INSTALL = """When local version is available, use `npx playwright cli` in all commands. Otherwise, install `playwright-cli` as a global command:
+
+```bash
+npm install -g @playwright/cli@latest
+```"""
+_PLAYWRIGHT_OWNED_INSTALL = """When local version is available, use `npx --no-install playwright cli` in all commands. Otherwise, stop and tell the user that `playwright-cli` is unavailable. On a Dotfiles machine it comes from the optional Playwright CLI component (`dotfiles menu`), which owns the command and its updates. Never install it with `npm install -g`.
+
+Close only the sessions you opened, by name (`playwright-cli -s=NAME close`). `close-all` and `kill-all` also end other agents' and the user's sessions; use them only when the user asks."""
+
+
 _WRITING_RULE = """This applies to NEW skills AND EDITS to existing skills.
 
 Write skill before testing? Delete it. Start over.
@@ -260,6 +271,18 @@ authorization; creating a worktree does not grant commit authorization.""")
     return text
 
 
+def _owned_playwright_install(_name: str, text: str) -> str:
+    if text.count(_PLAYWRIGHT_GLOBAL_INSTALL) != 1:
+        raise ValueError("playwright-cli installation instructions changed; review its packaging")
+    return text.replace(_PLAYWRIGHT_GLOBAL_INSTALL, _PLAYWRIGHT_OWNED_INSTALL)
+
+
+_TEXT_ADAPTERS = {
+    "obra/superpowers": _preserve_operator_authority,
+    "microsoft/playwright-cli": _owned_playwright_install,
+}
+
+
 def _prepare_skill(
     source: SkillSourceEntry, checkout: Path, original: Path, target: Path, revision: str | None,
 ) -> None:
@@ -289,8 +312,9 @@ def _prepare_skill(
         )
         if any(name in text for name in (".paper-memory", "paper-profile", "reflect-and-improve")):
             raise ValueError("citation verifier memory instructions changed; review its packaging")
-    if source.repo == "obra/superpowers":
-        text = _preserve_operator_authority(name, text)
+    adapt = _TEXT_ADAPTERS.get(source.repo or "")
+    if adapt:
+        text = adapt(name, text)
     if source.repo == "Akindu23/my-agent-skills":
         text = adapt_native_skill(name, text)
         if name == "council":
