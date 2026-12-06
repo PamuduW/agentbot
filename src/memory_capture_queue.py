@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import stat
 import time
 import uuid
@@ -29,6 +30,30 @@ MAX_BYTES = 2 * 1024 * 1024
 BODY_BYTES = 16_384
 REQUIRED = {"event_id", "client", "target", "kind", "title", "body"}
 OPTIONAL = {"tags", "supersedes", "review_after", "valid_until"}
+# Retry refusals reported by code only: messages can quote paths or rule text.
+_REASONS = (
+    ("capture blocked by secret scanner", "secret-blocked"),
+    ("already exists with a different payload", "payload-conflict"),
+    ("the same text is already recorded", "duplicate-text"),
+    ("live records (limit", "record-limit"),
+    ("project writes are turned off", "writes-disabled"),
+    ("capture project identity changed", "project-changed"),
+    ("another Agentbot memory operation is still running", "vault-busy"),
+)
+_RULE = re.compile(r"[A-Z][A-Z0-9_]{2,}")
+
+
+def _reason(error: memory.MemoryVaultError) -> str:
+    message = str(error)
+    _, written, findings = message.partition(" was not written: ")
+    if written:
+        rules = {part.split(":", 1)[0].strip() for part in findings.split("; ")}
+        if rules and all(_RULE.fullmatch(rule) for rule in rules):
+            return "invalid-record:" + ",".join(sorted(rules))
+    for needle, reason in _REASONS:
+        if needle in message:
+            return reason
+    return "request-or-vault-unavailable"
 
 
 def _request(request: dict[str, Any]) -> dict[str, Any]:
@@ -336,8 +361,8 @@ def drain(
                 state = result["state"]
             except OSError as error:
                 reason = f"io-{error.errno}"
-            except memory.MemoryVaultError:
-                reason = "request-or-vault-unavailable"
+            except memory.MemoryVaultError as error:
+                reason = _reason(error)
             if state == "committed-locally":
                 entries.remove(entry)
                 committed += 1

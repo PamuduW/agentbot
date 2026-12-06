@@ -187,6 +187,32 @@ class ResolutionTests(MemoryTestCase):
         )
         self.assertEqual(self.tmp / "named", found)
 
+    def test_a_named_folder_that_is_not_a_vault_never_falls_back(self) -> None:
+        # A failed restore checked with AGENTBOT_MEMORY_DIR used to report the
+        # configured live vault, which looked like a perfect match.
+        from src import memory_setup
+
+        live = v3_vault(self.tmp / "live").root
+        (self.tmp / "empty").mkdir()
+        for name in ("AGENTBOT_MEMORY_DIR", "AGENTBOT_MEMORY_ROOT"):
+            for named in (self.tmp / "empty", self.tmp / "missing"):
+                with (
+                    self.subTest(name=name, named=named.name),
+                    patch.object(memory_setup, "configured_vault", return_value=live),
+                ):
+                    with self.assertRaisesRegex(memory.MemoryVaultError, name):
+                        memory.find_vault(home=self.tmp, environ={name: str(named)})
+                    status = memory.status(
+                        self.tmp / "agentbot", home=self.tmp, environ={name: str(named)}
+                    )
+                    self.assertEqual("broken", status.state)
+                    self.assertNotEqual(live, status.root)
+        found, _ = memory.find_vault(
+            home=self.tmp,
+            environ={"AGENTBOT_MEMORY_ROOT": str(self.tmp / "empty"), "AGENTBOT_MEMORY_DIR": str(live)},
+        )
+        self.assertEqual(live, found)
+
     def test_a_directory_without_git_or_marker_is_not_a_vault(self) -> None:
         (self.tmp / "agent-memory" / ".meta").mkdir(parents=True)
         (self.tmp / "agent-memory" / ".meta" / "vault.json").write_text(
@@ -362,6 +388,14 @@ class ValidationTests(MemoryTestCase):
             "core/lessons/alias.md": f"---\n{base}tags: &x []\n---\n",
             "core/lessons/tag.md": f"---\n{base}tags: !!python/object:os.system []\n---\n",
             "core/lessons/list.md": "---\n- one\n- two\n---\n",
+            "core/lessons/use.md": f"---\n{base}tags: *x\n---\n",
+            "core/lessons/keyanchor.md": f"---\n{base}&k tags: []\n---\n",
+            "core/lessons/keytag.md": f"---\n{base}!!str tags: []\n---\n",
+            "core/lessons/nested.md": f"---\n{base}tags: [!!str a]\n---\n",
+            "core/lessons/second.md": f"---\n{base}tags: []\n...\n--- &y\nother: 1\n---\n",
+            "core/lessons/later.md": f"---\n{base}tags: []\n...\n--- \nother: *z\n---\n",
+            "core/lessons/intkey.md": f"---\n{base}tags: []\n1: one\n---\n",
+            "core/lessons/complex.md": f"---\n{base}tags: []\n? [a]\n: b\n---\n",
         }
         for relative, text in cases.items():
             vault.write(relative, text)

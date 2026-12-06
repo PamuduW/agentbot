@@ -93,6 +93,16 @@ lock's `skillFolderHash`, recorded at install, is the receipt:
 
 ## Adapted skills
 
+The curated council, council-code-review, implement-plan and
+best-practices-research skills receive a native workflow adaptation. It
+discovers actual tool fields, uses available child slots, preserves explicit
+model-routing requirements and supports the active structured question
+interface. It does not treat absent
+permission controls or usage fields as enforced capabilities. The four review
+specialists run in bounded batches. Baseline repairs stay uncommitted unless
+the task authorizes a commit. Known wording changes stop preparation for review.
+The original routing reference hash remains in the preparation receipt.
+
 Agentbot also prepares a few selected upstream skills in temporary copies
 before installation. `writing-skills` and `executing-plans` receive their Codex
 and Gemini support references inside the installed skill. Directory references

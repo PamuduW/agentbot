@@ -119,7 +119,12 @@ SYNCING_ENV = "AGENTBOT_MEMORY_SYNCING"
 
 
 def _git(
-    root: Path, *args: str, check: bool = True, index: Path | None = None, raw_paths: bool = False
+    root: Path,
+    *args: str,
+    check: bool = True,
+    index: Path | None = None,
+    raw_paths: bool = False,
+    stdin: bytes | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", SYNCING_ENV: "1"}
     if index is not None:
@@ -129,6 +134,7 @@ def _git(
             ["git", "-C", str(root), *IDENTITY, *args],
             capture_output=True,
             text=not raw_paths,
+            input=stdin,
             check=False,
             env=env,
             timeout=120,
@@ -1289,17 +1295,75 @@ def _matches_checkout(root: Path, image: dict[str, tuple[str, str]]) -> bool:
     return True
 
 
-def _has_checkout_attributes(root: Path, paths: Iterable[str]) -> bool:
+def _blobs(root: Path, blobs: list[str]) -> dict[str, bytes]:
+    """Raw bytes of each blob from one cat-file process."""
+    out = os.fsencode(
+        _git(
+            root,
+            "cat-file",
+            "--batch",
+            raw_paths=True,
+            stdin="".join(f"{blob}\n" for blob in blobs).encode(),
+        ).stdout
+    )
+    found: dict[str, bytes] = {}
+    for blob in blobs:
+        header, _, out = out.partition(b"\n")
+        fields = header.decode(errors="replace").split(" ")
+        if len(fields) != 3 or fields[:2] != [blob, "blob"] or not fields[2].isdigit():
+            raise MemoryVaultError("git cat-file could not read a changed blob")
+        size = fields[2]
+        found[blob], out = out[: int(size)], out[int(size) + 1 :]
+    return found
+
+
+def _has_checkout_attributes(
+    root: Path, before: dict[str, tuple[str, str]], after: dict[str, tuple[str, str]]
+) -> bool:
+    """Whether Git could check out a changed path as other than its raw blob bytes."""
     # check-attr resolves nested, info, global and system attributes. A patch
     # that changes the attribute rules themselves could change later paths.
-    conversions = {"text", "crlf", "eol", "filter", "ident", "working-tree-encoding"}
-    files = list(paths)
-    if any(Path(path).name == ".gitattributes" for path in files):
+    # Line-ending rules are allowed only where Git's own conversion is a no-op.
+    files = sorted(set(before) | set(after))
+    if any(Path(path).name.casefold() == ".gitattributes" for path in files):
         return True
+    line_endings: dict[str, bool] = {}  # path -> whether Git may convert line endings
     for start in range(0, len(files), 128):
-        attrs = _git(root, "check-attr", "-z", "--all", "--", *files[start : start + 128],
-                     raw_paths=True).stdout
-        if conversions.intersection(attrs.split("\0")[1::3]):
+        fields = _git(
+            root, "check-attr", "-z", "--all", "--", *files[start : start + 128], raw_paths=True
+        ).stdout.split("\0")
+        for path, name, value in zip(fields[0:-1:3], fields[1::3], fields[2::3], strict=True):
+            if name in {"filter", "ident", "working-tree-encoding"}:
+                return True
+            if name == "text":
+                line_endings[path] = value != "unset"
+            elif name in {"crlf", "eol"}:
+                line_endings.setdefault(path, True)
+    # Both images hold every path; a missing side has mode 000000.
+    probes = [
+        (path, blob, converts)
+        for path, converts in sorted(line_endings.items())
+        for mode, blob in (before[path], after[path])
+        if mode not in {"000000", "120000", "160000"}
+    ]
+    if not probes:
+        return False
+    raw = _blobs(root, sorted({blob for _, blob, _ in probes}))
+    # A CR could be normalized; with text unset Git converts nothing.
+    if any(converts and b"\r" in raw[blob] for _, blob, converts in probes):
+        return True
+    for path, blob, _ in probes:
+        converted = _git(
+            root,
+            "-c",
+            "core.autocrlf=false",
+            "cat-file",
+            "--filters",
+            f"--path={path}",
+            blob,
+            raw_paths=True,
+        ).stdout
+        if os.fsencode(converted) != raw[blob]:
             return True
     return False
 
@@ -1344,7 +1408,7 @@ def _recover_checkout(root: Path) -> None:
 
                 if phase == "applying" and _matches_checkout(root, after):
                     pass  # A process died after installing all the target bytes.
-                elif _has_checkout_attributes(root, before):
+                elif _has_checkout_attributes(root, before, after):
                     if phase == "prepared":
                         clear()
                     raise MemoryVaultError(

@@ -223,7 +223,8 @@ For a selected SSH identity, add `--ssh-key /home/me/.ssh/id_ed25519` to
 The current `SSH_AUTH_SOCK` selects the agent at runtime. The key remains on
 this machine; no global SSH configuration or remote repository is changed.
 `AGENTBOT_MEMORY_ROOT` and `AGENTBOT_MEMORY_DIR` still override the setting
-(the vault hooks use them). No vault configured is a clean state: memory
+(the vault hooks use them). An override that names a folder which is not a
+vault is reported as broken; Agentbot never falls back to the configured vault. No vault configured is a clean state: memory
 commands say so and exit `2`, and nothing else in Agentbot depends on memory.
 
 `agentbot memory project` shows which project memory the current repository
@@ -331,10 +332,13 @@ Publication compares each affected path's raw bytes, file type and Git
 executable bit with the recorded revision. Recovery uses the same comparison
 before adopting a completed patch. Publication disables automatic line-ending
 conversion. It pauses if the patch changes a `.gitattributes` file or Git
-reports any `text`, `crlf`, `eol`, `filter`, `ident` or
-`working-tree-encoding` attribute on an affected path, including an explicit
-unset such as `-text`. Git's repository, per-clone and global attribute rules
-all count. Unrelated staged entries carry forward. If a
+reports a `filter`, `ident` or `working-tree-encoding` attribute on an
+affected path. A `text`, `crlf` or `eol` attribute pauses it unless Git's own
+checkout conversion returns every affected blob's raw bytes, under the
+attributes and the vault's `core.eol`. A blob containing a carriage return
+also pauses it, including under `text=auto`, unless `text` is unset (`-text`
+or `binary`), where Git converts nothing. Repository, per-clone, global and
+system attribute rules all count. Unrelated staged entries carry forward. If a
 checkout stops partway and the files match neither the original nor the target,
 Agentbot keeps the checkout journal and reports a conflict. Preserve manual
 edits separately, restore the affected files to the original revision recorded
@@ -514,7 +518,9 @@ The queue is under Agentbot's config home in `memory-capture/`, with directory
 mode 700 and file mode 600. It contains fact text, stays on this machine and is
 not included in the vault's Git backup or sync. Status shows counts and opaque
 event IDs, attempts and reasons without fact text; `other_pending` counts items
-bound elsewhere. Run commands from the original registered checkout. Nested
+bound elsewhere. A refused retry names its cause by code, for example
+`duplicate-text`, `record-limit` or `invalid-record:MEMORY_DATE`, and falls
+back to `request-or-vault-unavailable`. Run commands from the original registered checkout. Nested
 directories resolve to that checkout's root. A changed project identity cannot
 redirect queued facts to another project.
 
@@ -680,7 +686,11 @@ Only records with no validation or scanner finding are eligible, and proposals
 never are. Superseded, retired, and expired records are left out unless
 `--history` asks for them, labelled. A query searches all eligible records
 before ranking and bounding its output, so older accepted facts remain
-searchable. The brief and header-only index retain each pool's hot limit
+searchable. Matching is by shared words in any script, ignoring case and
+accents on Latin, Greek and Cyrillic letters; scripts written without spaces,
+such as Japanese, Chinese, Korean or Thai, match by character pairs. A hit
+means a shared word, not an answer. The brief and header-only index retain each
+pool's hot limit
 (64 per project, 32 global, 48 shared, newest first). Scope is never guessed:
 without `--project SLUG` only global and shared records are offered, and other
 projects need `--cross-project`. Search reserves slots before merging (the

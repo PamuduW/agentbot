@@ -120,26 +120,27 @@ sources:
     # test-driven-development and is model-listed; research overlaps
     # deep-research and council; svg-diagrams has a dangling ../assets/
     # reference; prototype is only offered optionally by wayfinder; afk is an
-    # unattended implement-and-merge run. code-review stays: retro links into
-    # its references/ and implement hands over to it.
+    # unattended implement-and-merge run. council-code-review stays: retro
+    # links into its references/ and implement hands over to it. Upstream
+    # renamed it from code-review on 2026-12-05 (449e3a4) to avoid the
+    # built-in name, and removed explain-code and frontend-design (a28e865),
+    # which it now leaves to eli5 and the frontend-design plugin.
     # The repository has no LICENSE file (2026-10-13); the operator accepts
     # using it as is.
     skills:
       - architecture-decision-records
       - best-practices-research
       - break-ui
-      - code-review
       - codebase-design
       - codebase-onboarding
       - commit-msg
       - council
+      - council-code-review
       - deep-research
       - diagnosing-bugs
       - document
       - domain-modeling
       - eli5
-      - explain-code
-      - frontend-design
       - grill-me
       - grill-with-docs
       - grilling

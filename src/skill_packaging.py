@@ -13,9 +13,13 @@ from pathlib import Path
 
 from .atomic_io import write_text_atomic
 from .skill_catalog import skill_name_from_file
+from .skill_native import adapt_native_routing, adapt_native_skill
 from .skills_sources import SkillSourceEntry
 
 _SUPPORT: dict[str, dict[str, tuple[str, ...]]] = {
+    "Akindu23/my-agent-skills": dict.fromkeys(
+        ("council", "council-code-review", "implement-plan", "best-practices-research"), ()
+    ),
     "obra/superpowers": {
         "subagent-driven-development": (),
         "executing-plans": (
@@ -287,6 +291,17 @@ def _prepare_skill(
             raise ValueError("citation verifier memory instructions changed; review its packaging")
     if source.repo == "obra/superpowers":
         text = _preserve_operator_authority(name, text)
+    if source.repo == "Akindu23/my-agent-skills":
+        text = adapt_native_skill(name, text)
+        if name == "council":
+            support = original.parent / "references/task-workflow.md"
+            if support.is_symlink() or not support.is_file():
+                raise ValueError("council routing missing or unsafe; review its packaging")
+            inputs[str(support.relative_to(checkout))] = sha256(support.read_bytes()).hexdigest()
+            write_text_atomic(
+                target / "references/task-workflow.md",
+                adapt_native_routing(support.read_text(encoding="utf-8")),
+            )
     if source.repo == "nykooi1/vibe-wise" and name == "reset":
         support = (original.parent / "../../hooks/session_start.py").resolve()
         if not support.is_relative_to(checkout.resolve()) or not support.is_file():
