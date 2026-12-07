@@ -59,7 +59,9 @@ when `BOOST.md` is a regular file. Codex loads the policy as part of `AGENTS.md`
 it does not need to expand an `@BOOST.md` reference. The renderer uses Agentbot
 source rather than copying potentially stale instructions from the awareness
 file. Removing the file removes the embedded awareness on the next render.
-Symlink targets are not adopted. This also repairs existing stubs through
+`boost init --codex` appends `@BOOST.md` to the file again on every run, so
+Boost setup removes that line from an Agentbot-generated `~/.codex/AGENTS.md`
+afterwards; otherwise each update would rewrite the file. Symlink targets are not adopted. This also repairs existing stubs through
 `agentbot global` or resync. Files with custom instructions remain untouched, including files
 that combine a Boost import with user rules. Doctor warns if the active Codex
 policy still contains only the Boost import.
