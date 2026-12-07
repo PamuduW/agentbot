@@ -84,6 +84,28 @@ class GlobalResyncTests(unittest.TestCase):
         }
         self.assertEqual("unchanged", actions["~/.codex/AGENTS.md"].kind)
 
+    def test_boost_setup_leaves_the_rendered_codex_policy_current(self) -> None:
+        from src.boost import BoostIntegration
+        from src.render import resync_global_outputs
+
+        paths = self._paths()
+        self.codex_home.mkdir(parents=True)
+        (self.codex_home / "BOOST.md").write_text("# Boost\n", encoding="utf-8")
+        resync_global_outputs(paths, apply=True)
+        agents = self.codex_home / "AGENTS.md"
+        rendered = agents.read_text(encoding="utf-8")
+        # What `boost init --codex` does to the file on every run.
+        agents.write_text(rendered + "\n@BOOST.md\n", encoding="utf-8")
+
+        self.assertTrue(BoostIntegration(paths).drop_codex_import())
+
+        self.assertEqual(rendered, agents.read_text(encoding="utf-8"))
+        actions = {
+            action.relative_path: action for action in resync_global_outputs(paths, apply=False)
+        }
+        self.assertEqual("unchanged", actions["~/.codex/AGENTS.md"].kind)
+        self.assertFalse(BoostIntegration(paths).drop_codex_import())
+
     def test_resync_apply_writes_global_outputs_and_statusline(self) -> None:
         from src.render import resync_global_outputs
 

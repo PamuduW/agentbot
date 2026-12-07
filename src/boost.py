@@ -592,7 +592,30 @@ class BoostIntegration:
                 message=f"Boost setup failed: {result.detail()}",
             )
         self.correct_awareness(selected)
+        self.drop_codex_import()
         return self.status()
+
+    def drop_codex_import(self) -> bool:
+        """Remove the `@BOOST.md` line `boost init --codex` appends to Codex's AGENTS.md.
+
+        Only from an Agentbot-generated file, which already embeds the awareness
+        text. Left there, every update's render removed the line and the next
+        `boost init` put it back, so each run rewrote the file and reported it.
+        """
+        from .render import GENERATED_AGENTS_HEADER
+
+        path = self.paths.codex_home / "AGENTS.md"
+        if not path.is_file() or path.is_symlink():
+            return False
+        text = path.read_text(encoding="utf-8")
+        if GENERATED_AGENTS_HEADER not in text:
+            return False
+        lines = text.splitlines()
+        kept = [line for line in lines if line.strip() != "@BOOST.md"]
+        if kept == lines:
+            return False
+        write_text_atomic(path, "\n".join(kept).rstrip() + "\n")
+        return True
 
     def correct_awareness(self, hosts: Iterable[_BoostHost] | None = None) -> tuple[Path, ...]:
         """Replace Boost's awareness text where Agentbot's policy contradicts it.

@@ -1612,6 +1612,42 @@ class BoostAwarenessCorrectionTests(BoostIntegrationTests):
         self.assertEqual(self.CLAUDE, files["claude"].read_text(encoding="utf-8"))
 
 
+class BoostCodexImportTests(BoostIntegrationTests):
+    def test_a_user_owned_codex_policy_keeps_its_import(self) -> None:
+        self.codex.mkdir()
+        agents = self.codex / "AGENTS.md"
+        agents.write_text("@BOOST.md\n\n# My rules\n", encoding="utf-8")
+
+        self.assertFalse(self._integration_type()(self._paths()).drop_codex_import())
+        self.assertEqual("@BOOST.md\n\n# My rules\n", agents.read_text(encoding="utf-8"))
+
+    def test_setup_drops_the_import_boost_appended(self) -> None:
+        from src.command_runner import CommandResult
+        from src.render import GENERATED_AGENTS_HEADER
+
+        boost = self.root / "bin/boost"
+        boost.parent.mkdir()
+        boost.write_text("binary", encoding="utf-8")
+        self.codex.mkdir()
+        agents = self.codex / "AGENTS.md"
+        rendered = f"{GENERATED_AGENTS_HEADER}\n\n# baseline\n"
+        agents.write_text(rendered, encoding="utf-8")
+
+        class Runner:
+            def run(self, argv, **_kwargs):
+                if argv[-1] == "version":
+                    return CommandResult(0, stdout="boost v0.17.11\n")
+                if "--dry-run" in argv:
+                    return CommandResult(0, stdout="Codex CLI global hooks.json and BOOST.md\n")
+                agents.write_text(rendered + "\n@BOOST.md\n", encoding="utf-8")
+                return CommandResult(0)
+
+        with patch_boost_which(boost=boost, present=("codex",)):
+            self._integration_type()(self._paths(), runner=Runner()).setup()
+
+        self.assertEqual(rendered, agents.read_text(encoding="utf-8"))
+
+
 class BoostReviewPolicyTests(BoostIntegrationTests):
     def test_telemetry_and_retired_pin_migrate_without_losing_operator_settings(self):
         integration = self._integration_type()(self._paths())
