@@ -86,7 +86,10 @@ source-owned deltas once, and uses the shared rollback boundary for managed
 surfaces.
 
 Inside that transaction the update reconciles skills, refreshes Graphify, MCP,
-registered workspaces and CLI configuration. If Boost is selected and its CLI
+registered workspaces and CLI configuration. Graphify is reinstalled only when
+its skill is missing, its version differs from the CLI's, or an assistant link
+conflicts; a ready integration
+is reported as up to date and left alone. If Boost is selected and its CLI
 is installed, it migrates the global Boost safety configuration before Doctor.
 This includes explicit telemetry/upload/auto-update controls and reviewed flags;
 the config file is included in rollback. Older machines therefore do not fail

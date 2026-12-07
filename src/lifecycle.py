@@ -340,6 +340,10 @@ class Lifecycle:
         graphify_status = self.graphify.status()
         if graphify_status.cli_path is None:
             graphify_action = "skip"
+        elif graphify_status.state == "ready":
+            # The skill matches the CLI's version and both links point at it;
+            # rerunning `graphify install` would only report a change that is not one.
+            graphify_action = "current"
         elif graphify_status.skill_path.is_file():
             graphify_action = "refresh"
         else:

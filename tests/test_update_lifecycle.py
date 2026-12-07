@@ -3,7 +3,8 @@ import io
 import os
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -208,6 +209,40 @@ class UpdateLifecycleTests(unittest.TestCase):
             self.assertEqual("abc123", plan.source_catalogs[0].revision)
             self.assertIsNotNone(plan.cli_config)
 
+    def test_a_ready_graphify_is_current_and_not_refreshed(self) -> None:
+        from src.graphify import GraphifyStatus
+        from src.lifecycle import Lifecycle
+        from src.ui.reports import print_update_plan
+        from src.workspace_service import WorkspaceReport
+
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, home, paths = self._fixture(temporary)
+            skill_path = home / ".agents/skills/graphify/SKILL.md"
+            skill_path.parent.mkdir(parents=True)
+            skill_path.write_text("# graphify\n", encoding="utf-8")
+            graphify = mock.Mock()
+            graphify.status.return_value = GraphifyStatus(
+                "ready", Path("/bin/graphify"), "1", skill_path, "1", "linked", "linked", "ready"
+            )
+            lifecycle = Lifecycle(
+                paths,
+                graphify=graphify,
+                catalog_discoverer=lambda _config: (),
+                repository_head=lambda _root: "head123",
+                workspace_preview=lambda: WorkspaceReport(()),
+            )
+            with mock.patch.dict(os.environ, {"HOME": str(home)}, clear=False):
+                plan = lifecycle.plan_update()
+            output = io.StringIO()
+            with redirect_stdout(output):
+                print_update_plan(plan)
+
+            self.assertEqual("current", plan.graphify_action)
+            row = next(line for line in output.getvalue().splitlines() if "Graphify" in line)
+            self.assertIn("up to date", row)
+            self.assertNotIn("refresh", row)
+            graphify.setup.assert_not_called()
+
     def test_plan_update_does_not_readd_excluded_wildcard_skills(self) -> None:
         """Break caught: update planning resurrects a skill excluded during install."""
         from src.graphify import GraphifyStatus
@@ -310,18 +345,18 @@ class UpdateLifecycleTests(unittest.TestCase):
             skill_path.parent.mkdir(parents=True)
             skill_path.write_text("# graphify\n", encoding="utf-8")
             status = GraphifyStatus(
-                "ready",
+                "stale",
                 Path("/bin/graphify"),
-                "1",
+                "2",
                 skill_path,
                 "1",
                 "linked",
                 "linked",
-                "ready",
+                "versions differ",
             )
             graphify = mock.Mock()
             graphify.status.return_value = status
-            graphify.setup.return_value = status
+            graphify.setup.return_value = replace(status, state="ready", skill_version="2")
             diagnostics = mock.Mock()
             diagnostics.collect.return_value = DiagnosticsSnapshot(
                 (), 1, True, True, True, 1, 1, 0, 1, "ok", ()

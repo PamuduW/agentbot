@@ -1534,7 +1534,9 @@ def print_update_plan(plan, *, command: str = "update") -> None:
             "Graphify",
             plan.graphify_action,
             "—",
-            plan.graphify_action if graphify_changes else "skip",
+            {"current": "up to date", "skip": "skip"}.get(
+                plan.graphify_action, plan.graphify_action
+            ),
         ),
         _mcp_plan_row(getattr(plan, "mcp", None)),
         (
