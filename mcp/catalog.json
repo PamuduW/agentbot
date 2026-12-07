@@ -116,7 +116,7 @@
       "documentation_url": "https://context7.com/docs/resources/all-clients",
       "license": "MIT",
       "terms_url": "https://upstash.com/terms",
-      "reviewed_on": "2026-10-15",
+      "reviewed_on": "2026-12-07",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
@@ -149,8 +149,8 @@
         "query-docs"
       ],
       "descriptor_fingerprints": [
-        "sha256:1a7e831848ea3442cf7194efafce33f598f2f39977632330b29626f20569a016",
-        "sha256:188a34ac2accf9a06650e61f5a8376adb1ca072ddbc0585d64841b00440f9d61"
+        "sha256:f23044e569156e5b919122009f1f5b63b779c775865d505f41d7639d6c9eedc1",
+        "sha256:195cd37f040b887f5ac2679329e340e8753129e849c9d816b316b2f7ec276988"
       ],
       "read_only_authority": "Agentbot's local filter exposes only two descriptor-pinned documentation lookup tools from the fixed Context7 HTTPS origin",
       "limitations": [
@@ -174,7 +174,7 @@
       "documentation_url": "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server",
       "license": null,
       "terms_url": "https://aws.amazon.com/terms/",
-      "reviewed_on": "2026-09-14",
+      "reviewed_on": "2026-12-07",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
@@ -211,7 +211,7 @@
       ],
       "descriptor_fingerprints": [
         "sha256:98ef53842ad808f68162f4ff693d2dbe76fc83d2635702b1f4f8bafb11ea28f1",
-        "sha256:2fe2ce757e00bc17a6f676ca0ed11df07c6ddc02f0c91b8b4f707eeec745613a",
+        "sha256:9ae9b12b445e33552cb821556a65a9f182215e6f7d87a61d32b75525f4139d19",
         "sha256:d8ce0ae19a17a1663743c0f2d68b96c151a8c419ab7789dd0aedec804f8d57e5",
         "sha256:e1e2216610769b684f08212337eedc9418b9d7510a1c5760fbae5ba8c83764af",
         "sha256:42ecd823166f3395ab4940de5a403ba363d2576c1d0d75d6c567e9f8fcf7a593"

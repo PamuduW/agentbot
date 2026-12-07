@@ -2,7 +2,7 @@
   "version": 1,
   "id": "aws_knowledge",
   "publisher": "Amazon Web Services",
-  "reviewed_on": "2026-09-14",
+  "reviewed_on": "2026-12-07",
   "sources": [
     "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server"
   ],
@@ -16,7 +16,7 @@
       },
       {
         "name": "aws___search_documentation",
-        "descriptor_fingerprint": "sha256:2fe2ce757e00bc17a6f676ca0ed11df07c6ddc02f0c91b8b4f707eeec745613a"
+        "descriptor_fingerprint": "sha256:9ae9b12b445e33552cb821556a65a9f182215e6f7d87a61d32b75525f4139d19"
       },
       {
         "name": "aws___list_regions",
