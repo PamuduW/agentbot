@@ -179,7 +179,74 @@ def _manifest_after_removals(path: Path, removals: set[tuple[str, str]]) -> str:
         if not isinstance(selected, list):
             continue
         source["skills"] = [skill for skill in selected if (source_id, str(skill)) not in removals]
-    return yaml.safe_dump(raw, sort_keys=False, default_flow_style=False)
+    # Edited as text: a YAML round trip drops every comment, and the manifest
+    # records why each source and skill is there in its comments.
+    text = _remove_manifest_items(path.read_text(encoding="utf-8"), removals)
+    try:
+        edited = yaml.safe_load(text)
+    except yaml.YAMLError:
+        edited = None
+    if edited != raw:
+        names = ", ".join(f"{skill} from {source}" for source, skill in sorted(removals))
+        raise ReconcileError(
+            f"unable to edit skills manifest {path} without losing its layout; remove {names} by hand"
+        )
+    return text
+
+
+_SOURCE_ID = re.compile(r"""^\s*-\s+id:\s*["']?([^"'\s#]+)["']?\s*(?:#.*)?$""")
+_SKILLS_KEY = re.compile(r"^(\s*)skills:\s*(?:#.*)?$")
+_FLOW_SKILLS = re.compile(r"^(\s*skills:\s*)\[([^\]#]*)\](\s*(?:#.*)?)$")
+_LIST_ITEM = re.compile(r"""^(\s*)-\s+["']?([^"'\s#]+)["']?\s*(?:#.*)?$""")
+
+
+def _remove_manifest_items(text: str, removals: set[tuple[str, str]]) -> str:
+    """Drop the named skills from block and flow lists, keeping everything else."""
+    lines = text.splitlines(keepends=True)
+    output: list[str] = []
+    source_id = ""
+    skills_indent: int | None = None
+    skills_line: int | None = None
+    remaining = 0
+
+    def close_block() -> None:
+        if skills_line is not None and remaining == 0:
+            line = output[skills_line]
+            ending = line[len(line.rstrip("\r\n")):]
+            output[skills_line] = line.rstrip("\r\n").replace("skills:", "skills: []", 1) + ending
+
+    for line in lines:
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        if skills_indent is not None and stripped and not stripped.startswith("#"):
+            item = _LIST_ITEM.match(line)
+            if item and indent >= skills_indent:
+                if (source_id, item.group(2)) in removals:
+                    continue
+                remaining += 1
+                output.append(line)
+                continue
+            close_block()
+            skills_indent = skills_line = None
+        source = _SOURCE_ID.match(line)
+        if source:
+            source_id = source.group(1)
+        flow = _FLOW_SKILLS.match(line.rstrip("\r\n"))
+        if flow:
+            kept = [
+                item.strip()
+                for item in flow.group(2).split(",")
+                if item.strip() and (source_id, item.strip().strip("\"'")) not in removals
+            ]
+            ending = line[len(line.rstrip("\r\n")):]
+            line = f"{flow.group(1)}[{', '.join(kept)}]{flow.group(3)}{ending}"
+        key = _SKILLS_KEY.match(line)
+        if key:
+            skills_indent, skills_line, remaining = len(key.group(1)), len(output), 0
+        output.append(line)
+    if skills_indent is not None:
+        close_block()
+    return "".join(output)
 
 
 def _canonical_after_removals(path: Path, skills: set[str]) -> str:

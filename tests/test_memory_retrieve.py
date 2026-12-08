@@ -447,6 +447,9 @@ class RetrieveCliTests(RetrieveTestCase):
     def test_refresh_timestamp_write_failure_falls_back_to_local_recall(self) -> None:
         from src.memory_sync import SyncResult
 
+        # The class shares one vault; an earlier real refresh may have stamped
+        # an attempt, which would make this read "not due" and skip the write.
+        (self.root / ".git/agentbot-memory/last-sync.json").unlink(missing_ok=True)
         with (
             patch("src.memory_sync.setup_obsidian"),
             patch("src.memory_sync.sync", return_value=SyncResult("synced")),

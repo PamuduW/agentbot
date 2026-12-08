@@ -26,8 +26,8 @@ from .memory import MemoryVaultError, _git_text
 MARKER = "agentbot-memory-hook v1"
 HOOKS = ("pre-commit", "pre-push")
 SCANNER_GAP = (
-    ".obsidian/ is not scanned: plugin settings such as plugins/*/data.json are committed "
-    "without a secret scan. Check what a plugin stores before installing it."
+    "Only Markdown is scanned. Obsidian's .obsidian/, views/ and .trash/ are per-device and "
+    "kept out of Git, so plugin settings such as plugins/*/data.json are never pushed."
 )
 
 

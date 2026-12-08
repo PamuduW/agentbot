@@ -116,6 +116,75 @@ class SkillReconcileTests(unittest.TestCase):
         self.assertEqual((), plan.wildcard_additions)
         self.assertEqual((), plan.wildcard_removals)
 
+    def test_manifest_removal_keeps_comments_and_layout(self) -> None:
+        """Break caught: a YAML round trip deleted all 91 comments of the manifest."""
+        from src.skill_reconcile import _manifest_after_removals
+
+        manifest = self.root / "skills.sources.yaml"
+        manifest.write_text(
+            "# header comment\n"
+            "version: 1\n"
+            "sources:\n"
+            "  - id: explicit\n"
+            "    repo: owner/explicit\n"
+            "    # why these two\n"
+            "    skills:\n"
+            "      - alpha\n"
+            "      - gone  # upstream dropped it\n"
+            "\n"
+            "  - id: other\n"
+            "    repo: owner/other\n"
+            "    skills:\n"
+            "      - gone\n"
+            "    enabled: false\n",
+            encoding="utf-8",
+        )
+
+        text = _manifest_after_removals(manifest, {("explicit", "gone"), ("other", "gone")})
+
+        self.assertEqual(
+            "# header comment\n"
+            "version: 1\n"
+            "sources:\n"
+            "  - id: explicit\n"
+            "    repo: owner/explicit\n"
+            "    # why these two\n"
+            "    skills:\n"
+            "      - alpha\n"
+            "\n"
+            "  - id: other\n"
+            "    repo: owner/other\n"
+            "    skills: []\n"
+            "    enabled: false\n",
+            text,
+        )
+
+    def test_manifest_removal_edits_a_flow_list_in_place(self) -> None:
+        from src.skill_reconcile import _manifest_after_removals
+
+        manifest = self.root / "skills.sources.yaml"
+        manifest.write_text(
+            "version: 1\nsources:\n  - id: explicit\n    skills: [alpha, gone, \"keep\"]  # why\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            "version: 1\nsources:\n  - id: explicit\n    skills: [alpha, \"keep\"]  # why\n",
+            _manifest_after_removals(manifest, {("explicit", "gone")}),
+        )
+
+    def test_manifest_removal_refuses_a_layout_it_cannot_edit(self) -> None:
+        from src.skill_reconcile import ReconcileError, _manifest_after_removals
+
+        manifest = self.root / "skills.sources.yaml"
+        manifest.write_text(
+            "version: 1\nsources:\n  - id: explicit\n    skills: [alpha,\n      gone]\n",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(ReconcileError, "remove gone from explicit by hand"):
+            _manifest_after_removals(manifest, {("explicit", "gone")})
+
 
 if __name__ == "__main__":
     unittest.main()
