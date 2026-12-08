@@ -69,6 +69,10 @@ class SkillSourceEntry:
     # upstream repository may ship things you do not want -- its own CLI test
     # fixtures, for instance -- and there is otherwise no way to say no.
     exclude: list[str] = field(default_factory=list)
+    # Skills whose upstream sets `disable-model-invocation: true` but which
+    # should be picked up automatically. Packaging removes that one line;
+    # Claude's skillOverrides cannot override it.
+    model_invocable: list[str] = field(default_factory=list)
 
     def excludes(self, skill: str) -> bool:
         return skill in self.exclude
@@ -157,6 +161,18 @@ def validate_skills_sources(
                     f"{label}: sources[{index}].exclude names {name!r}, which this "
                     "source does not install"
                 )
+        model_invocable = _require_string_list(
+            item.get("model_invocable", []),
+            field_name="model_invocable",
+            label=label,
+            index=index,
+        )
+        for name in model_invocable:
+            if (skills != ["*"] and name not in skills) or name in exclude:
+                raise SkillsSourcesError(
+                    f"{label}: sources[{index}].model_invocable names {name!r}, which this "
+                    "source does not install"
+                )
 
         sources.append(
             SkillSourceEntry(
@@ -165,6 +181,7 @@ def validate_skills_sources(
                 skills=skills,
                 enabled=enabled,
                 exclude=exclude,
+                model_invocable=model_invocable,
             )
         )
 

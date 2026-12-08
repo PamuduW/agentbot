@@ -179,6 +179,31 @@ sources:
         ):
             load_skills_sources(path)
 
+    def test_model_invocable_must_name_an_installed_skill(self) -> None:
+        from src.skills_sources import SkillsSourcesError, load_skills_sources
+
+        base = """\
+version: 1
+agents:
+  - codex
+scope: global
+sources:
+  - id: first
+    repo: owner/first
+    skills:
+      - kept
+      - dropped
+    exclude: [dropped]
+    model_invocable: [{name}]
+"""
+        loaded = load_skills_sources(self._write_sources(base.format(name="kept")))
+        self.assertEqual(["kept"], loaded.sources[0].model_invocable)
+        for name in ("missing", "dropped"):
+            with self.subTest(name=name), self.assertRaisesRegex(
+                SkillsSourcesError, f"model_invocable names '{name}'"
+            ):
+                load_skills_sources(self._write_sources(base.format(name=name)))
+
     def test_load_skills_sources_raises_for_missing_file(self) -> None:
         from src.skills_sources import SkillsSourcesError, load_skills_sources
 

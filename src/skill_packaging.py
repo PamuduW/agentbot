@@ -33,7 +33,7 @@ _SUPPORT: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "anmolnagpal/devops-skills": dict.fromkeys(
-        ("github-actions", "k8s", "owasp"), ("../../_docs/REVIEW-REPORT.md",)
+        ("github-actions", "owasp"), ("../../_docs/REVIEW-REPORT.md",)
     ),
     "ShaishavMaisuria/research-paper-lifecycle-skills": {"verify-citations": ()},
     "gitlab.com/gitlab-org/ci-cd/gitlab-ci-skill": {"gitlab-ci-skill": ()},
@@ -285,6 +285,19 @@ _TEXT_ADAPTERS = {
 }
 
 
+_MODEL_INVOCATION_FLAG = re.compile(r"(?m)^disable-model-invocation:[ \t]*true[ \t]*\n")
+
+
+def _allow_model_invocation(name: str, text: str) -> str:
+    frontmatter = re.match(r"\A---\n.*?\n---\n", text, re.DOTALL)
+    if frontmatter is None:
+        raise ValueError(f"{name} front matter changed; review its packaging")
+    header, count = _MODEL_INVOCATION_FLAG.subn("", frontmatter.group(0))
+    if count > 1 or "disable-model-invocation" in header:
+        raise ValueError(f"{name} invocation setting changed; review its packaging")
+    return header + text[frontmatter.end():]
+
+
 def _prepare_skill(
     source: SkillSourceEntry, checkout: Path, original: Path, target: Path, revision: str | None,
 ) -> None:
@@ -292,7 +305,7 @@ def _prepare_skill(
     text = original.read_text(encoding="utf-8")
     reference_text = text
     inputs = {str(original.relative_to(checkout)): sha256(original.read_bytes()).hexdigest()}
-    for reference in _SUPPORT[source.repo or ""][name]:
+    for reference in _SUPPORT.get(source.repo or "", {}).get(name, ()):
         directory_reference = f"`{Path(reference).parent.as_posix()}/`"
         if reference not in reference_text and directory_reference not in reference_text:
             continue
@@ -317,7 +330,7 @@ def _prepare_skill(
     adapt = _TEXT_ADAPTERS.get(source.repo or "")
     if adapt:
         text = adapt(name, text)
-    if source.repo == "Akindu23/my-agent-skills":
+    if source.repo == "Akindu23/my-agent-skills" and name in _SUPPORT[source.repo]:
         text = adapt_native_skill(name, text)
         if name == "council":
             support = original.parent / "references/task-workflow.md"
@@ -374,6 +387,7 @@ def _prepare_skill(
             text = content
         else:
             write_text_atomic(target / relative, content)
+    text = _allow_model_invocation(name, text) if name in source.model_invocable else text
     write_text_atomic(target / "SKILL.md", text)
     write_text_atomic(
         target / ".agentbot-packaging.json",
@@ -389,7 +403,8 @@ def prepared_checkout(
     targets: dict[str, Path] = {}
     for path in sorted(checkout.rglob("SKILL.md"), key=lambda p: (len(p.parts), str(p))):
         name = skill_name_from_file(path)
-        if name in recipes and (source.skills == ["*"] or name in source.skills) and not source.excludes(name):
+        selected = source.skills == ["*"] or name in source.skills
+        if (name in recipes or name in source.model_invocable) and selected and not source.excludes(name):
             targets.setdefault(name, path)
     if not targets:
         yield checkout

@@ -48,13 +48,14 @@ sources:
       - gitlab-ci
     # Disabled: these three are template-generated stubs with identical filler
     # sections (partly untranslated) and no topic-specific depth. Real coverage
-    # lives in claude-devops/devops-engineer references and devops-anmol/k8s.
+    # lives in claude-devops/kubernetes-specialist and devops-engineer.
     enabled: false
 
   - id: devops-anmol
     repo: anmolnagpal/devops-skills
+    # k8s left on 2026-12-08: it is written for EKS, the clusters in use are
+    # AKS, and kubernetes-specialist covers the generic ground.
     skills:
-      - k8s
       - github-actions
       - owasp
 
@@ -141,7 +142,6 @@ sources:
       - document
       - domain-modeling
       - eli5
-      - grill-me
       - grill-with-docs
       - grilling
       - handoff
@@ -164,6 +164,22 @@ sources:
       - wayfinder
       - writing-for-agents
       - yagni
+    # Upstream marks these manual-only (`disable-model-invocation: true`);
+    # packaging removes that line so agents pick them up when relevant
+    # (2026-12-08). Claude's skillOverrides "on" does not override the flag.
+    # Skills that write code, commit or run long processes stay manual.
+    model_invocable:
+      - codebase-onboarding
+      - improve-codebase-architecture
+      - grill-with-docs
+      - to-spec
+      - to-tickets
+      - pr
+      - remove-slop
+      - retro
+      - eli5
+      - show-me
+      - simplify-this
 
   - id: pamudu-agent-bootstrap-skills
     repo: PamuduW/agentbot_skills

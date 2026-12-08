@@ -4,7 +4,12 @@
 
 `skills.sources.yaml` is the canonical list of enabled repositories and skill
 selections. Sources can select named skills or `skills: all`; an `exclude` list
-removes unwanted upstream folders. GitHub uses `owner/repo`; explicit
+removes unwanted upstream folders. A `model_invocable` list names installed
+skills whose upstream sets `disable-model-invocation: true` but which agents
+should pick up on their own: packaging removes exactly that front-matter line
+and stops for review if the setting takes any other form. Claude's
+`skillOverrides` value `on` does not override the flag (checked with Claude
+Code 2.1.339 on 2026-12-08), so the file itself has to change. GitHub uses `owner/repo`; explicit
 `github.com/` and `gitlab.com/` prefixes are supported.
 
 Agentbot clones each source before invoking the Skills CLI. A planned update
@@ -133,7 +138,7 @@ rules source through its renderer instead of a generated instruction adapter.
 Its adaptation accepts both the previously reviewed instructions and Archify
 3.3's mode-setting instructions, preserving each version's mode behavior.
 Unknown, duplicate or mixed instruction targets stop preparation for review.
-`github-actions`, `k8s` and `owasp` each receive their report-format reference. Their links point inside the installed skill. The excluded sibling
+`github-actions` and `owasp` each receive their report-format reference. Their links point inside the installed skill. The excluded sibling
 policy entrypoints remain unselected.
 
 The selected `verify-citations` keeps its verification scripts but runs
