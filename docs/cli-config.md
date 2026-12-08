@@ -124,29 +124,32 @@ Set it to `"user"` to have Codex ask the operator again. Source: OpenAI's
 auto-review page, `learn.chatgpt.com/docs/sandboxing/auto-review`.
 
 Antigravity's desired state holds `agentMode: auto`,
-`allowNonWorkspaceAccess: false`, `artifactReviewPolicy: agent-decides`,
-`enableTerminalSandbox: true`, notifications, `runningLightSpeed: off`, the
-feedback survey, `toolPermission: proceed-in-sandbox`, and verbosity (keys from
+`allowNonWorkspaceAccess: true`, `artifactReviewPolicy: agent-decides`,
+`enableTerminalSandbox: false`, notifications, `runningLightSpeed: off`, the
+feedback survey, `toolPermission: always-proceed`, and verbosity (keys from
 the official settings page, `antigravity.google/docs/settings?tab=cli`; `agy`
 writes only values that differ from its defaults). Current vendor schema
 describes `agent-decides` as behaving like `asks-for-review`; it does not
 guarantee automatic artifact approval.
 
-**Approvals, decided 2026-12-08** after the December 8 setup review. The
-earlier `toolPermission: always-proceed` ran every command, web request and MCP
-tool unprompted and unconfined, and it overrides auto mode, so auto mode's
-sandbox never applied. `auto` is also unavailable on this account ("not
-available for this account; continuing in the default mode"). Now commands run
-unprompted inside the terminal sandbox, and a command that must leave it asks.
-Checked on WSL2 with 1.5.26: a write inside the workspace succeeded, a write to
-the home folder failed as a read-only file system, and network access failed to
-resolve hosts. Commands that need the network or files outside the workspace
-(`npm install`, `git push`, Playwright's browser cache) ask before running
-outside the sandbox. Writes outside the workspace ask too
-(`allowNonWorkspaceAccess: false`, the vendor default). Set `toolPermission`
-back to `always-proceed` to remove all prompts. If the sandbox is unavailable,
-`proceed-in-sandbox` behaves like `request-review`. Source:
-`antigravity.google/docs/permissions` and `antigravity.google/docs/sandbox`.
+**Approvals, decided 2026-12-08.** Antigravity keeps `toolPermission:
+always-proceed` with the terminal sandbox off (`enableTerminalSandbox: false`,
+declared so a merge also turns off a sandbox enabled earlier) and
+`allowNonWorkspaceAccess: true`. Commands run unprompted and unconfined. `auto`
+mode is unavailable on this account ("not available for this account;
+continuing in the default mode").
+
+`proceed-in-sandbox` with the terminal sandbox was tried the same day and
+reverted. On WSL2 with 1.5.26 it confined writes to the workspace and blocked
+the network, but the sandbox shows only part of `~/.local`. Ten Dotfiles
+commands in `~/.local/bin` link into `~/.local/share` and were not found inside
+it, among them `playwright-cli`, `graphify`, `mmdc`, `markdownlint-cli2` and
+`cspell`. The Playwright acceptance page failed with `command not found` (exit
+127), the skill's `npx` fallback failed without DNS, and no prompt offered to
+leave the sandbox in print mode. The binary has no setting that adds paths or
+network to the sandbox. Revisit when it does (see the workspace's deferred
+work). Source: `antigravity.google/docs/permissions` and
+`antigravity.google/docs/sandbox`.
 
 Cursor keeps `approvalMode: unrestricted`, the operator's choice of
 2026-11-10. The installed CLI (2026.12.04) accepts only `unrestricted` or
