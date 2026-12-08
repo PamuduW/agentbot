@@ -726,7 +726,11 @@ def review_argv(
         argv = [exe, "-p", "--permission-mode", "plan"]
         if dirs:
             argv += ["--add-dir", *dirs]
-        argv += ["--allowedTools", "WebSearch", "WebFetch", "--", prompt]
+        # No MCP servers or connectors, no operator hooks, no delegation: the
+        # review must not inherit the operator's integrations (as Codex does not).
+        argv += ["--strict-mcp-config", "--settings", '{"disableAllHooks":true}',
+                 "--disallowedTools", "Agent", "Workflow",
+                 "--allowedTools", "WebSearch", "WebFetch", "--", prompt]
     elif key == "codex":
         # --search is an option of `codex` itself; `codex exec` rejects it.
         argv = [exe, "--search", "exec", "--sandbox", "read-only", "--skip-git-repo-check",

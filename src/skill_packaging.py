@@ -274,7 +274,9 @@ authorization; creating a worktree does not grant commit authorization.""")
 def _owned_playwright_install(_name: str, text: str) -> str:
     if text.count(_PLAYWRIGHT_GLOBAL_INSTALL) != 1:
         raise ValueError("playwright-cli installation instructions changed; review its packaging")
-    return text.replace(_PLAYWRIGHT_GLOBAL_INSTALL, _PLAYWRIGHT_OWNED_INSTALL)
+    text = text.replace(_PLAYWRIGHT_GLOBAL_INSTALL, _PLAYWRIGHT_OWNED_INSTALL)
+    # The upstream grant also pre-approves an unpinned `npx playwright` fetch.
+    return re.sub(r"(?m)^(allowed-tools:.*?) Bash\(npx playwright:\*\)", r"\1", text, count=1)
 
 
 _TEXT_ADAPTERS = {

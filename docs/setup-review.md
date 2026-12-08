@@ -44,7 +44,7 @@ one place. Run it every few weeks.
 
    | CLI | Review command |
    |---|---|
-   | Claude Code | `claude -p --permission-mode plan --add-dir … --allowedTools WebSearch WebFetch -- PROMPT` |
+   | Claude Code | `claude -p --permission-mode plan --add-dir … --strict-mcp-config --settings '{"disableAllHooks":true}' --disallowedTools Agent Workflow --allowedTools WebSearch WebFetch -- PROMPT` |
    | Codex | `codex --search exec --ignore-user-config --ignore-rules --ephemeral --strict-config -c … --sandbox read-only --skip-git-repo-check -- PROMPT` |
    | Cursor CLI | `cursor-agent -p --mode plan --trust --output-format text --add-dir … -- PROMPT` |
    | Antigravity | Disabled: no enforceable read-only boundary |
@@ -53,6 +53,12 @@ one place. Run it every few weeks.
    checkout alone; it is not the `--force`/`--yolo` permission bypass. No CLI
    receives a sandbox bypass. Codex uses `approval_policy="never"`, which
    refuses escalation and returns sandbox failures to the model.
+
+   Claude Code loads no MCP servers or claude.ai connectors, runs none of the
+   operator's hooks, and cannot delegate to subagents or workflows. Its model,
+   auth and permission settings still come from the user's configuration.
+   Cursor CLI has no switch to turn off MCP servers or hooks, and the review
+   does not pass `--approve-mcps`; plan mode is its enforced boundary.
 
    Codex preserves the selected model, effort, service tier and native auth
    store through an allowlist of user settings. It ignores user config and

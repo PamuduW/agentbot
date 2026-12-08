@@ -36,7 +36,9 @@ class GraphifyIntegrationTests(unittest.TestCase):
             + "'; exit 0; fi\n"
             "if [[ \"$1 $2 $3\" == 'install --platform agents' ]]; then\n"
             '  mkdir -p "$HOME/.agents/skills/graphify"\n'
-            "  printf '# graphify\\n' >\"$HOME/.agents/skills/graphify/SKILL.md\"\n"
+            '  if [[ -n "${GRAPHIFY_SKILL_SOURCE:-}" ]]; then cp "$GRAPHIFY_SKILL_SOURCE" '
+            '"$HOME/.agents/skills/graphify/SKILL.md"\n'
+            "  else printf '# graphify\\n' >\"$HOME/.agents/skills/graphify/SKILL.md\"; fi\n"
             "  printf '%s\\n' '"
             + version
             + '\' >"$HOME/.agents/skills/graphify/.graphify_version"\n'
@@ -104,6 +106,51 @@ class GraphifyIntegrationTests(unittest.TestCase):
         self.assertTrue((self.home / ".agents/skills/graphify/SKILL.md").is_file())
         self.assertFalse((self.root / "AGENTS.md").exists())
         self.assertFalse((self.root / ".cursor").exists())
+
+    def _setup_with_skill(self, step: str):
+        from src.graphify import GraphifyIntegration
+
+        self._write_graphify()
+        source = self.root / "upstream-SKILL.md"
+        source.write_text(
+            "# graphify\n```bash\nif [ -z \"$PYTHON\" ]; then PYTHON=\"python3\"; fi\n"
+            + step
+            + "# Write interpreter path for all subsequent steps\nmkdir -p graphify-out\n```\n"
+            "Tip: `pip install 'graphifyy[gemini]'`.\n",
+            encoding="utf-8",
+        )
+        env = {**self._env(), "GRAPHIFY_TEST_LOG": str(self.root / "graphify.log"),
+               "GRAPHIFY_SKILL_SOURCE": str(source)}
+        with patch.dict(os.environ, env, clear=False):
+            status = GraphifyIntegration(self._paths()).setup()
+        return status, (self.home / ".agents/skills/graphify/SKILL.md").read_text(encoding="utf-8")
+
+    def test_setup_replaces_the_skill_self_install_with_the_dotfiles_owner(self) -> None:
+        status, text = self._setup_with_skill(
+            'if ! "$PYTHON" -c "import graphify" 2>/dev/null; then\n'
+            "    if command -v uv >/dev/null 2>&1; then\n"
+            "        uv tool install --upgrade graphifyy -q 2>&1 | tail -3\n"
+            "    else\n"
+            '        "$PYTHON" -m pip install graphifyy -q --break-system-packages\n'
+            "    fi\n"
+            "fi\n"
+        )
+
+        self.assertEqual("ready", status.state)
+        self.assertNotIn("install --upgrade graphifyy", text)
+        self.assertNotIn("--break-system-packages", text)
+        self.assertIn("Dotfiles > Install Dotfiles > Graphify CLI", text)
+        self.assertIn("mkdir -p graphify-out", text)
+        self.assertIn("graphifyy[gemini]", text)
+
+    def test_setup_reports_an_unrecognized_self_install_as_broken(self) -> None:
+        status, text = self._setup_with_skill(
+            'until "$PYTHON" -c "import graphify"; do uv tool install --upgrade graphifyy; done\n'
+        )
+
+        self.assertEqual("broken", status.state)
+        self.assertIn("review its Step 1", status.message)
+        self.assertIn("install --upgrade graphifyy", text)
 
     def test_status_reports_stale_skill_version(self) -> None:
         from src.graphify import GraphifyIntegration

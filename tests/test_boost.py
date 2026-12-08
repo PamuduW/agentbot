@@ -223,6 +223,7 @@ class BoostIntegrationTests(unittest.TestCase):
         self.assertFalse(parsed["tracing"]["report"])
         self.assertFalse(parsed["tracing"]["upload"])
         self.assertFalse(parsed["update"]["auto_update"])
+        self.assertFalse(parsed["usage_limits"]["enabled"])
 
     def test_setup_runs_gated_shell_only_plan_accepting_terms(self) -> None:
         """Agentbot accepts Boost's preview terms on the operator's behalf.
@@ -957,7 +958,8 @@ class BoostShadowingConfigTests(BoostIntegrationTests):
         shadow = workspace / ".boost/config.toml"
         shadow.parent.mkdir(parents=True)
         shadow.write_text(
-            "[tracing]\nupload = false\ntelemetry = false\n[update]\nauto_update = false\n",
+            "[tracing]\nupload = false\ntelemetry = false\n[update]\nauto_update = false\n"
+            "[usage_limits]\nenabled = false\n",
             encoding="utf-8",
         )
 

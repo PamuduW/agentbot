@@ -72,7 +72,7 @@ change shape — the same reason `vscode/` holds JSON rather than YAML.
 
 ```toml
 # cli/codex.config.toml
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 ```
 
@@ -100,6 +100,12 @@ skill is listed to Claude (see [skills](skills.md#claude-listing-states)).
 Only declared skill names are owned. Personal entries for other skills survive.
 `agent-memory`, the adapted `brainstorming`, and `clean-user-facing-text` are
 explicitly `on` so their descriptions and triggers remain discoverable.
+council-code-review, diagnosing-bugs, gitlab-ci-skill, mermaid-diagrams,
+obsidian-markdown, owasp, playwright-cli, simple-english, test-audit and
+writing-for-agents are `on` for the same reason: each is triggered by a request
+that does not name it. `graphify` and `humanizer` are `name-only`: Graphify's
+trigger matches almost any codebase question, and humanizer overlaps
+`clean-user-facing-text`.
 `co-council` is `user-invocable-only`: available on request, without advertising
 automatic delegation in hosts that cannot guarantee its model routing.
 Native `import-memory` stays `off`. Other existing listing choices are retained.

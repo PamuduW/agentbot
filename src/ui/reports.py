@@ -569,6 +569,13 @@ def _boost_rows(status) -> list[tuple[str, str, str]]:
     )
     rows.append(
         (
+            "Usage limits",
+            "disabled" if status.usage_limits_disabled else "not disabled",
+            "ok" if status.usage_limits_disabled else "check",
+        )
+    )
+    rows.append(
+        (
             "Runtime flags",
             "inspected" if status.runtime_flags is not None else "unavailable",
             "info" if status.runtime_flags is not None else "check",
