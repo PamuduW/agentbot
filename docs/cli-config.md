@@ -124,15 +124,36 @@ Set it to `"user"` to have Codex ask the operator again. Source: OpenAI's
 auto-review page, `learn.chatgpt.com/docs/sandboxing/auto-review`.
 
 Antigravity's desired state holds `agentMode: auto`,
-`allowNonWorkspaceAccess: true`, `artifactReviewPolicy: agent-decides`,
-notifications, `runningLightSpeed: off`, the feedback survey,
-`toolPermission: always-proceed`, and verbosity (keys from the official settings page,
-`antigravity.google/docs/settings?tab=cli`; `agy` writes only values that
-differ from its defaults). These are existing operator choices. Current vendor schema describes `agent-decides`
-as behaving like `asks-for-review`; it does not guarantee automatic artifact
-approval. `toolPermission` affects prompting for write, shell, web and MCP
-tools; existing allow rules and execution mode also matter. `always-proceed`
-is declared for tool permissions, and `auto` is declared for agent mode.
+`allowNonWorkspaceAccess: false`, `artifactReviewPolicy: agent-decides`,
+`enableTerminalSandbox: true`, notifications, `runningLightSpeed: off`, the
+feedback survey, `toolPermission: proceed-in-sandbox`, and verbosity (keys from
+the official settings page, `antigravity.google/docs/settings?tab=cli`; `agy`
+writes only values that differ from its defaults). Current vendor schema
+describes `agent-decides` as behaving like `asks-for-review`; it does not
+guarantee automatic artifact approval.
+
+**Approvals, decided 2026-12-08** after the December 8 setup review. The
+earlier `toolPermission: always-proceed` ran every command, web request and MCP
+tool unprompted and unconfined, and it overrides auto mode, so auto mode's
+sandbox never applied. `auto` is also unavailable on this account ("not
+available for this account; continuing in the default mode"). Now commands run
+unprompted inside the terminal sandbox, and a command that must leave it asks.
+Checked on WSL2 with 1.5.26: a write inside the workspace succeeded, a write to
+the home folder failed as a read-only file system, and network access failed to
+resolve hosts. Commands that need the network or files outside the workspace
+(`npm install`, `git push`, Playwright's browser cache) ask before running
+outside the sandbox. Writes outside the workspace ask too
+(`allowNonWorkspaceAccess: false`, the vendor default). Set `toolPermission`
+back to `always-proceed` to remove all prompts. If the sandbox is unavailable,
+`proceed-in-sandbox` behaves like `request-review`. Source:
+`antigravity.google/docs/permissions` and `antigravity.google/docs/sandbox`.
+
+Cursor keeps `approvalMode: unrestricted`, the operator's choice of
+2026-11-10. The installed CLI (2026.12.04) accepts only `unrestricted` or
+`allowlist`; Auto-review exists only as the `--auto-review` flag. Its
+`sandbox.mode: "enabled"` would confine commands without prompts, but it is not
+declared yet: Cursor runs on the work laptop, where the sandbox has not been
+tested, and it blocks network access by default.
 `trustedWorkspaces` stays per machine, because it lists local paths.
 The checked Antigravity CLI settings documentation does not establish a
 native-memory disable switch. Treat that control as unverified; instruction
@@ -166,6 +187,10 @@ Claude and Codex have separate Remote Control behavior.
 
 - **Claude Code:** `cli/claude.settings.json` declares
   `remoteControlAtStartup: true`, so interactive sessions request Remote Control.
+  From 2.1.339, Claude Code asks in the terminal before Remote Control turns on
+  by default; only MDM or `managed-settings.json` turns it on without asking.
+  That needs a root-owned system file, so Agentbot keeps the user setting and
+  the one-time question.
 - **Codex:** its daemon owns
   `~/.codex/app-server-daemon/settings.json`. Normal Agentbot install, update and
   `cli-config apply` preserve the saved on/off choice. Missing/disabled settings
