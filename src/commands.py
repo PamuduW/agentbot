@@ -318,6 +318,21 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ("atlassian-token status", "atlassian-token set", "atlassian-token check", "atlassian-token remove"),
     ),
     CommandSpec(
+        "azure",
+        "agentbot azure unlock|lock|status",
+        "mutating",
+        "Read-only Azure access through a token broker the user starts in their own terminal.",
+        (
+            option("unlock", "Start the broker with an Azure access token from stdin or a hidden prompt.", "explicit"),
+            option("lock", "Stop the broker and forget the token.", "explicit"),
+            option("status", "Show whether Azure is unlocked and until when.", "read-only"),
+        ),
+        "The token is held only in the broker's memory, never on disk, in arguments or in reports.",
+        ("agentbot azure status",),
+        ("mcp status",),
+        ("azure unlock", "azure lock", "azure status"),
+    ),
+    CommandSpec(
         "memory",
         "agentbot memory setup|project|sync|conflict|status|validate|search|show|brief|propose|review|approve|reject|due|hook|backup|restore",
         "mutating",

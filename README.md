@@ -983,6 +983,26 @@ the MCP loads the private saved settings automatically.
 See [setup, read scopes and validation](docs/atlassian-read.md).
 Live site and native-client acceptance remain pending.
 
+### Azure read MCP
+
+`azure_read` exposes ten fixed Azure Resource Manager reads (resources,
+Resource Graph, activity log, role assignments, Advisor, health and metrics)
+and no way to change anything. Its token lives only in a broker you start from
+your own terminal, which agents cannot read:
+
+```bash
+az login
+az account get-access-token --resource https://management.azure.com/ --query accessToken -o tsv \
+  | agentbot azure unlock --stdin
+az logout
+agentbot azure status
+agentbot azure lock
+```
+
+Until you unlock, every call reports that Azure is locked. See
+[how it works, its limits and the remaining risk](docs/azure-read.md).
+Work-laptop live acceptance is pending.
+
 ## Skills
 
 [`skills.sources.yaml`](skills.sources.yaml) is the canonical source manifest.

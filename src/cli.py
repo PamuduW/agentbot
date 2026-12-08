@@ -1415,9 +1415,71 @@ def _handle_atlassian_token(context: CommandContext) -> int:
         return 1
 
 
+def _add_atlassian_token_parser(subparsers: argparse._SubParsersAction) -> None:
+    atlassian_token = subparsers.add_parser(
+        "atlassian-token", help="Manage saved Atlassian Cloud read credentials"
+    )
+    atlassian_sub = atlassian_token.add_subparsers(dest="atlassian_token_command", required=True)
+    for action in ("status", "set", "check", "remove"):
+        atlassian_sub.add_parser(action)
+
+
+def _add_azure_parser(subparsers: argparse._SubParsersAction) -> None:
+    azure = subparsers.add_parser(
+        "azure", help="Unlock, lock or inspect read-only Azure access through the token broker"
+    )
+    azure_sub = azure.add_subparsers(dest="azure_command", required=True)
+    unlock = azure_sub.add_parser("unlock", help="Start the broker with an Azure access token")
+    unlock.add_argument("--stdin", action="store_true", help="Read the token from standard input")
+    azure_sub.add_parser("lock", help="Stop the broker and forget the token")
+    azure_sub.add_parser("status", help="Show whether Azure is unlocked, and until when")
+
+
+def _handle_azure(context: CommandContext) -> int:
+    from datetime import datetime
+
+    from . import azure_broker
+    from .azure_read_ops import MAX_TOKEN_CHARS, AzureReadError
+
+    command = context.args.azure_command
+    if command == "status":
+        summary = azure_broker.status()
+        if summary is None:
+            print("  Azure is locked.")
+            return 0
+        until = datetime.fromtimestamp(int(summary["expires_at"])).strftime("%H:%M")
+        print(f"  Azure is unlocked until {until} (tenant {summary['tenant_id']}, {summary['account']}).")
+        return 0
+    if command == "lock":
+        print("  Azure locked." if azure_broker.lock() else "  Azure was already locked.")
+        return 0
+    if context.args.stdin:
+        token = sys.stdin.read(MAX_TOKEN_CHARS + 2).strip()
+    else:
+        import getpass
+
+        token = getpass.getpass("  Azure access token (input hidden): ").strip()
+    try:
+        azure_broker.check_installation()
+        info = azure_broker.start(token)
+    except (AzureReadError, azure_broker.BrokerError, OSError) as error:
+        print(f"  {error}", file=sys.stderr)
+        return 1
+    finally:
+        token = ""
+    until = datetime.fromtimestamp(info.expires_at).strftime("%H:%M")
+    print(f"  Azure unlocked until {until} (tenant {info.tenant_id}, {info.account}).")
+    print("  Sign out of the Azure CLI now: az logout")
+    return 0
+
+
 def _handle_mcp(context: CommandContext) -> int:
     command = context.args.mcp_command
     if command == "serve":
+        if context.args.catalog_id == "azure_read":
+            from .azure_read_mcp import main as run_azure
+
+            return run_azure([])
         if context.args.catalog_id == "gitlab_read":
             from .gitlab_read_mcp import main as run_gitlab
 
@@ -1787,6 +1849,7 @@ COMMAND_HANDLERS: dict[str, Callable[[CommandContext], int]] = {
     "mcp": _handle_mcp,
     "gitlab-token": _handle_gitlab_token,
     "atlassian-token": _handle_atlassian_token,
+    "azure": _handle_azure,
     "memory": _handle_memory,
     "cli-config": _handle_cli_config,
     "cursor": _handle_cursor,
@@ -2233,12 +2296,8 @@ def build_parser() -> argparse.ArgumentParser:
     # products share; this one is Agentbot's, and the menu drives it through
     # here so the secret never crosses a shell argument vector.
     _add_gitlab_token_parser(subparsers)
-    atlassian_token = subparsers.add_parser(
-        "atlassian-token", help="Manage saved Atlassian Cloud read credentials"
-    )
-    atlassian_sub = atlassian_token.add_subparsers(dest="atlassian_token_command", required=True)
-    for action in ("status", "set", "check", "remove"):
-        atlassian_sub.add_parser(action)
+    _add_atlassian_token_parser(subparsers)
+    _add_azure_parser(subparsers)
 
     _add_memory_parser(subparsers)
 
