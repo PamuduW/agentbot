@@ -83,6 +83,16 @@ class AutoModeTests(AutosyncTestCase):
         autosync.set_settings(self.config, fetch_interval=0)
         self.assertEqual("paused", autosync.before_read(self.a, self.config)["state"])
 
+    def test_a_paused_sync_waits_for_the_interval_before_reads_retry(self) -> None:
+        """Break caught: a vault with foreign local commits fetched on every read."""
+        (self.a / LESSON).write_text((self.a / LESSON).read_text() + "hand edit\n")
+        self.assertEqual("paused", autosync.run(self.a)["state"])
+        self.assertEqual("paused", autosync.last_sync(self.a)["attempt"])
+        self.assertNotIn("at", autosync.last_sync(self.a))
+        with patch.object(sync, "sync", wraps=sync.sync) as spy:
+            self.assertIsNone(autosync.before_read(self.a, self.config))
+            self.assertEqual(0, spy.call_count)
+
 
 class ModeTests(AutosyncTestCase):
     def test_manual_mode_commits_locally_and_pushes_only_on_request(self) -> None:

@@ -22,6 +22,7 @@ operation as a new one). Core conflicts are for the human to resolve.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import subprocess
@@ -104,6 +105,11 @@ def run(vault: Path) -> dict[str, Any]:
     except MemoryVaultError as error:
         message = str(error)
         state = "paused" if "uncommitted" in message or "did not make" in message else "error"
+        # Stamped too, or a vault with local commits Agentbot did not make
+        # fetched from the network on every read until someone pushed them.
+        stamp = {**last_sync(vault), "attempted_at": time.time(), "attempt": state}
+        with contextlib.suppress(OSError, MemoryVaultError):
+            write_text_atomic(_stamp(vault), json.dumps(stamp) + "\n")
         return {"state": state, "detail": message, "pending": len(memory_sync.pending(vault))}
     outcome = {
         "state": result.state,
