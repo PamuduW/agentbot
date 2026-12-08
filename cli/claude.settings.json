@@ -106,5 +106,18 @@
     "xlsx": "name-only",
     "yagni": "name-only",
     "agent-memory": "on"
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.azure/**)",
+      "Read(~/.config/agentbot/github.env)",
+      "Read(~/.config/agentbot/gitlab.env)",
+      "Read(~/.config/agentbot/atlassian.json)",
+      "Edit(~/.azure/**)",
+      "Edit(~/.config/agentbot/github.env)",
+      "Edit(~/.config/agentbot/gitlab.env)",
+      "Edit(~/.config/agentbot/atlassian.json)",
+      "Bash(az account get-access-token*)"
+    ]
   }
 }

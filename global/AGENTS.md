@@ -27,6 +27,16 @@ owns project-specific engineering rules.
 - Do not introduce dependencies or auth, permission, CI/CD, or deployment
   changes as incidental cleanup.
 
+## Service credentials
+
+- Read Azure, Azure DevOps, GitLab and Atlassian through their Agentbot MCP
+  servers. If one is locked or unconfigured, tell the user; do not work around
+  it.
+- Never read Agentbot credential files (`~/.config/agentbot/*.env`,
+  `atlassian.json`), the Azure CLI sign-in cache (`~/.azure/`) or the Azure
+  broker's process. Never mint a token (`az account get-access-token`) or call
+  those services' APIs directly with a saved credential.
+
 ## Task autonomy
 
 - Review, explain, inspect, diagnose, compare, or plan: inspect and report; do
