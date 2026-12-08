@@ -103,8 +103,10 @@ Open `agentbot`, select **5. Token Config**, then **Atlassian tokens**. Choose
 Confluence token. Both token prompts hide input. Confirm that you selected only
 read scopes when creating the tokens.
 
-Missing credentials appear as a Doctor warning and do not fail a full update.
-Atlassian tools still require credentials before making requests. Invalid or
+Missing credentials are expected on a machine that does not use Atlassian, so
+they appear as an info row in MCP status, not a Doctor warning, and do not fail
+a full update. The registered server cannot start until credentials are saved,
+so clients report it as failed to connect. Invalid or
 unsafe saved settings remain Doctor errors.
 
 Agentbot saves these settings in

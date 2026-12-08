@@ -340,7 +340,7 @@ def _handle_boost(context: CommandContext) -> int:
         )
         if not result.confirmed:
             print(f"  Selected summary: {result.summary_bytes} bytes; nothing was sent.")
-            print("  Engine: Codex gpt-6.1-sol, low reasoning; one invocation, 90-second timeout.")
+            print("  Engine: Codex gpt-6.2-sol, low reasoning; one invocation, 90-second timeout.")
             print("  Review and redact the summary, then rerun with --yes to use account quota.")
             print("  These limits are not a hard token or dollar cap.")
         else:

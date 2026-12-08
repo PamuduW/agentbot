@@ -489,11 +489,14 @@ git() {
             "install `playwright-cli` as a global command:\n\n```bash\n"
             "npm install -g @playwright/cli@latest\n```"
         )
-        self.write("SKILL.md", "---\nname: playwright-cli\n---\n## Installation\n\n" + install + "\n")
+        self.write("SKILL.md", "---\nname: playwright-cli\nallowed-tools: Bash(playwright-cli:*) "
+                   "Bash(npx playwright:*) Bash(npx --no-install playwright:*)\n---\n## Installation\n\n"
+                   + install + "\n")
         source = SkillSourceEntry(id="playwright-cli", repo="microsoft/playwright-cli",
                                   skills=["playwright-cli"])
         with prepared_checkout(source, self.checkout, "a" * 40) as prepared:
             text = (prepared / "SKILL.md").read_text()
+            self.assertIn("allowed-tools: Bash(playwright-cli:*) Bash(npx --no-install playwright:*)\n", text)
             self.assertNotIn("npm install -g @playwright/cli", text.replace("Never install it with `npm install -g`", ""))
             self.assertIn("optional Playwright CLI component", text)
             self.assertIn("-s=NAME close", text)

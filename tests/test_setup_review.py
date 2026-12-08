@@ -269,7 +269,8 @@ class SetupReviewTestCase(unittest.TestCase):
 class EveryCliTests(SetupReviewTestCase):
     def test_each_cli_runs_read_only_from_dotfiles_and_files_the_report(self) -> None:
         read_only = {
-            "claude": ["-p", "--permission-mode", "plan"],
+            "claude": ["-p", "--permission-mode", "plan", "--strict-mcp-config",
+                       '{"disableAllHooks":true}', "Agent", "Workflow"],
             "codex": ["exec", "--sandbox", "read-only"],
             "cursor": ["-p", "--mode", "plan"],
         }

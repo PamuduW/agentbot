@@ -21,7 +21,7 @@ DISABLED_FEATURES = (
     "sleep_tool",
     "tool_suggest",
 )
-MODEL = "gpt-6.1-sol"
+MODEL = "gpt-6.2-sol"
 MAX_PROMPT_BYTES = 16384
 
 

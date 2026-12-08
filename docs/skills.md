@@ -184,7 +184,12 @@ removed at the source instead.
 
 Dotfiles owns the `graphify` executable. Agentbot runs
 `graphify install --platform agents` only when the CLI exists, then refreshes
-assistant links and managed outputs. A missing CLI is a valid skip. Agentbot
+assistant links and managed outputs. A missing CLI is a valid skip.
+Graphify's skill would install or upgrade Graphify itself when its chosen Python
+cannot import it (`uv tool install --upgrade` without `--no-python-downloads`,
+or pip with `--break-system-packages`). After each install, Agentbot replaces
+that step with one that stops and names the Dotfiles component. If the step
+changes shape and a self-install remains, setup reports the skill as `broken`. Agentbot
 does not build project graphs, install hooks, or add Graphify to the curated
 Git-source manifest.
 
@@ -287,6 +292,8 @@ English abbreviation and shared CLI outputs; v0.17.10 retired agent-facing
 Secret Reduction. Their absence is expected from those stable versions onward.
 The pins remain enforced for older releases and whenever the runtime advertises
 them. Unknown versions and prereleases do not establish a retirement.
+Boost v0.17.8 retired CLI filtering too, but the runtime still advertises
+`boost-cli-filtering`, so that pin is enforced like any current flag.
 Storage scrubbing remains in v0.17.10; it does not establish agent-facing
 redaction. See the [v0.17.7 release notes](https://github.com/jfrog/boost/releases/tag/v0.17.7)
 and [v0.17.10 release notes](https://github.com/jfrog/boost/releases/tag/v0.17.10).
@@ -303,7 +310,7 @@ for that retired entry is preserved. No replacement format is enabled.
 | `boost-agent-facing-redaction` | on (legacy) | Agent-facing Secret Reduction; retired in v0.17.10 |
 | `boost-auto-update` | off (fixed) | Dotfiles owns the binary and its version stamp |
 | `boost-claude-status-line` | off (fixed) | Agentbot owns the Claude status line |
-| `boost-cli-filtering` | off | Rewrites return allow decisions. Claude can bypass ordinary asks; current Codex approval behavior is separate. Raw shell output is not redacted |
+| `boost-cli-filtering` | off (legacy) | CLI filtering retired in v0.17.8, but v0.17.11 still advertises the flag while it is phased out, so the pin stays. Its rewrites returned allow decisions that bypassed ordinary Claude asks. Raw shell output is not redacted |
 | `boost-english-abbreviation` | off (legacy) | Lossy prose abbreviation; retired in v0.17.7 |
 | `boost-files-optimization` | on | Document and image reads, source untouched |
 | `boost-graph-integration` | off | BoostGraph rewrites files Agentbot owns |
@@ -358,13 +365,20 @@ host or event. Static awareness is Agentbot-owned. Learned `BOOST.md` is a store
 SQLite digest printed by `boost insights digest`; never redirect it over static
 awareness or canonical policy. Accepted durable lessons go through the memory CLI.
 
-Setup pins `[tracing] telemetry=false`, `[tracing] upload=false` and
-`[update] auto_update=false`, and writes the user value of reviewed flags.
+Setup pins `[tracing] telemetry=false`, `[tracing] upload=false`,
+`[update] auto_update=false` and `[usage_limits] enabled=false`, and writes the
+user value of reviewed flags. Since v0.17.8, Boost's plan-limit tracking reads
+Claude Code's stored OAuth credential and calls Anthropic with it to forecast
+usage limits. The binary names `.credentials.json`, `claudeAiOauth` and
+`api.anthropic.com/api/oauth/usage`. Agentbot turns it off, decided 2026-12-08:
+a dashboard forecast does not justify a third-party binary using that
+credential. The dashboard loses its usage-limit forecasts.
 Owned config/data directories use 0700 and known config/database files use 0600.
 Symlinked, multiply linked or foreign-owned storage is rejected. Existing history
 is preserved. Other engine, hook, tracking, filter and report settings remain
 operator-owned. A registered repository config must contain all three safety
-controls because it replaces the global config rather than merging with it.
+controls, and `[usage_limits] enabled=false`, because it replaces the global
+config rather than merging with it.
 
 ### Manual Engine analysis
 
@@ -385,7 +399,7 @@ is not a substitute for reviewing the selected text before sending it.
 The disposable HOME/CODEX_HOME contains only that selected summary and the private
 grant. Native authentication uses the existing credential file; it is never
 printed or included in the prompt. The native command ignores user config, uses
-`gpt-6.1-sol` with low reasoning and a read-only sandbox, and disables shell,
+`gpt-6.2-sol` with low reasoning and a read-only sandbox, and disables shell,
 hooks, apps, plugins, remote plugins, subagents, image tools, sleep and tool
 suggestions. Web search is disabled. No configured MCP servers are inherited.
 The client runs ephemerally. A changed feature contract fails before analysis.

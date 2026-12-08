@@ -6,6 +6,7 @@ import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .atomic_io import write_text_atomic
 from .command_runner import CommandRunner
 from .paths import AgentbotPaths
 
@@ -23,6 +24,22 @@ class GraphifyStatus:
 
 
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+# Step 1 of Graphify's skill installs or upgrades Graphify itself when the
+# chosen Python cannot import it: `uv tool install --upgrade` without
+# `--no-python-downloads`, or pip with `--break-system-packages`. Dotfiles owns
+# the executable, so the agent is told to stop instead.
+_SELF_INSTALL_RE = re.compile(
+    r'^if ! "\$PYTHON" -c "import graphify" 2>/dev/null; then\n.*?^fi\n(?=# Write interpreter path)',
+    re.MULTILINE | re.DOTALL,
+)
+_OWNED_INSTALL = (
+    'if ! "$PYTHON" -c "import graphify" 2>/dev/null; then\n'
+    "    echo \"graphify is not importable. Dotfiles owns it: use Dotfiles > Install Dotfiles > "
+    "Graphify CLI, not uv or pip.\" >&2\n"
+    "    exit 1\n"
+    "fi\n"
+)
+_SELF_INSTALL_MARKERS = ("install --upgrade graphifyy", "--break-system-packages")
 DEFAULT_GRAPHIFY_TIMEOUT_SECONDS = 300
 GRAPHIFY_TIMEOUT_ENV = "AGENTBOT_GRAPHIFY_TIMEOUT_SECONDS"
 
@@ -125,6 +142,13 @@ class GraphifyIntegration:
                 message=f"Graphify skill setup failed: {result.detail()}",
             )
 
+        if self.skill_path.is_file() and not self._own_install():
+            return replace(
+                self.status(),
+                state="broken",
+                message="Graphify's skill installs Graphify itself in a form Agentbot does not "
+                "recognize; review its Step 1 before use.",
+            )
         refreshed = self.status()
         if not refreshed.skill_path.is_file():
             return replace(
@@ -133,6 +157,14 @@ class GraphifyIntegration:
                 message="Graphify reported success but did not create the Agent Skills file.",
             )
         return refreshed
+
+    def _own_install(self) -> bool:
+        """Replace the skill's self-install step; False if one remains."""
+        text = self.skill_path.read_text(encoding="utf-8")
+        patched = _SELF_INSTALL_RE.sub(lambda _: _OWNED_INSTALL, text, count=1)
+        if patched != text:
+            write_text_atomic(self.skill_path, patched)
+        return not any(marker in patched for marker in _SELF_INSTALL_MARKERS)
 
     def refresh_if_enabled(self) -> GraphifyStatus:
         if not self.skill_path.is_file():

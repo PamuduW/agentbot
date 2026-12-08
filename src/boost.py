@@ -47,6 +47,7 @@ class BoostStatus:
     unsupported_flags: tuple[str, ...] = ()
     runtime_flags: tuple[tuple[str, bool], ...] | None = None
     capture_states: tuple[tuple[str, str], ...] = ()
+    usage_limits_disabled: bool = False
 
 
 DEFAULT_BOOST_TIMEOUT_SECONDS = 300
@@ -128,7 +129,8 @@ BOOST_FEATURE_POLICY: dict[str, bool] = {
     # which bypasses ordinary Claude permission asks. Current Codex requires
     # allow for rewrites but uses a separate approval event; JSON alone is not
     # proof of an approval bypass there. Off also means shell output is no longer
-    # redacted; file reads and MCP output still are.
+    # redacted; file reads and MCP output still are. v0.17.8 retired the
+    # feature, but v0.17.11 still advertises the flag, so the pin stays.
     "boost-cli-filtering": False,
     # Aimed at article and paper prose. This is a code workspace: negligible
     # gain, and it makes what the agent reads a lossy abbreviation of what the
@@ -251,6 +253,7 @@ class BoostIntegration:
         cli_version = self._cli_version(cli_path)
         upload_disabled, auto_update_disabled = self._config_flags()
         telemetry_disabled = self._telemetry_disabled()
+        usage_limits_disabled = self._usage_limits_disabled()
         claude_state = self._claude_state()
         codex_state = self._codex_state()
         cursor_state = self._cursor_state()
@@ -286,7 +289,7 @@ class BoostIntegration:
         elif graph_state == "forbidden":
             state = "forbidden"
             message = "Forbidden BoostGraph or MCP configuration is present."
-        elif not upload_disabled or not auto_update_disabled or not telemetry_disabled:
+        elif not (upload_disabled and auto_update_disabled and telemetry_disabled and usage_limits_disabled):
             state = "unsafe-config"
             message = "Boost privacy or update pinning is not safely configured."
         elif shadowing:
@@ -360,6 +363,7 @@ class BoostIntegration:
             else (),
             runtime_flags,
             self._capture_states(),
+            usage_limits_disabled,
         )
 
     @property
@@ -465,6 +469,10 @@ class BoostIntegration:
         for flag in RETIRED_FEATURE_FLAGS:
             updated = self._remove_section_key(updated, f'feature_flags."{flag}"', "user")
         updated = self._set_section_bool(updated, "update", "auto_update", False)
+        # Plan-limit tracking reads Claude Code's stored OAuth credential and
+        # calls Anthropic with it (v0.17.8). A dashboard forecast does not
+        # justify a third-party binary using that credential.
+        updated = self._set_section_bool(updated, "usage_limits", "enabled", False)
         for flag, value in sorted(BOOST_FEATURE_POLICY.items()):
             # The quoted subtable name is the section, so the existing writer
             # handles these without a second TOML path. Only `user` is written;
@@ -484,6 +492,8 @@ class BoostIntegration:
             raise ValueError("Boost tracing.telemetry could not be disabled")
         if parsed.get("update", {}).get("auto_update") is not False:
             raise ValueError("Boost update.auto_update could not be disabled")
+        if parsed.get("usage_limits", {}).get("enabled") is not False:
+            raise ValueError("Boost usage_limits.enabled could not be disabled")
         written = parsed.get("feature_flags", {})
         for flag, value in BOOST_FEATURE_POLICY.items():
             if written.get(flag, {}).get("user") is not value:
@@ -724,6 +734,13 @@ class BoostIntegration:
             parsed.get("tracing", {}).get("upload") is False,
             parsed.get("update", {}).get("auto_update") is False,
         )
+
+    def _usage_limits_disabled(self) -> bool:
+        try:
+            parsed = tomllib.loads(self.config_path.read_text(encoding="utf-8"))
+            return parsed.get("usage_limits", {}).get("enabled") is False
+        except (OSError, tomllib.TOMLDecodeError):
+            return False
 
     def _telemetry_disabled(self) -> bool:
         try:
@@ -1071,6 +1088,7 @@ class BoostIntegration:
                 parsed.get("tracing", {}).get("upload") is not False
                 or parsed.get("tracing", {}).get("telemetry") is not False
                 or parsed.get("update", {}).get("auto_update") is not False
+                or parsed.get("usage_limits", {}).get("enabled") is not False
             ):
                 shadowing.append(candidate)
         return tuple(shadowing)

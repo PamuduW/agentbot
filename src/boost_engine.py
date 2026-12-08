@@ -195,7 +195,7 @@ class BoostEngine:
             (home / name).mkdir(mode=0o700)
         (home / ".codex/auth.json").symlink_to(auth)
         config = "".join(f"{key}={json.dumps(value)}\n" for key, value in terms.items())
-        config += '[tracing]\ntelemetry=false\nupload=false\n[update]\nauto_update=false\n[llm]\nengine="codex"\n'
+        config += '[tracing]\ntelemetry=false\nupload=false\n[update]\nauto_update=false\n[usage_limits]\nenabled=false\n[llm]\nengine="codex"\n'
         config += "".join(
             f'[feature_flags."{name}"]\nuser={str(value).lower()}\n'
             for name, value in BOOST_FEATURE_POLICY.items()
