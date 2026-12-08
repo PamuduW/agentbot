@@ -8,7 +8,7 @@
       "documentation_url": "https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md",
       "license": null,
       "terms_url": "https://docs.github.com/en/site-policy/github-terms/github-terms-of-service",
-      "reviewed_on": "2026-11-30",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "remote_http",
       "origin": "https://api.githubcopilot.com/mcp/readonly",
@@ -93,7 +93,7 @@
       ],
       "read_only_authority": "GitHub remote /readonly path and X-MCP-Readonly strict server filter, paired with a repository-limited fine-grained token whose selected permissions are read-only",
       "limitations": [
-        "Pending live remote tools/list, direct-call rejection, and three-client acceptance",
+        "Live tools/list and direct-call rejection verified 2026-12-08; three-client acceptance is pending",
         "Remote service behavior can change without a package version pin",
         "Returned repository and Actions content is untrusted input"
       ],
@@ -116,7 +116,7 @@
       "documentation_url": "https://context7.com/docs/resources/all-clients",
       "license": "MIT",
       "terms_url": "https://upstash.com/terms",
-      "reviewed_on": "2026-12-07",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
@@ -149,8 +149,8 @@
         "query-docs"
       ],
       "descriptor_fingerprints": [
-        "sha256:f23044e569156e5b919122009f1f5b63b779c775865d505f41d7639d6c9eedc1",
-        "sha256:195cd37f040b887f5ac2679329e340e8753129e849c9d816b316b2f7ec276988"
+        "sha256:fe33c5a3992366527a8a0775c43b29883c3363d46ba634734b12db16c8fe92d2",
+        "sha256:9298578c4ef146e0ecf1bfbcb773d6add382d0ffbe5d6f43ceac0667de4accc6"
       ],
       "read_only_authority": "Agentbot's local filter exposes only two descriptor-pinned documentation lookup tools from the fixed Context7 HTTPS origin",
       "limitations": [
@@ -174,7 +174,7 @@
       "documentation_url": "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server",
       "license": null,
       "terms_url": "https://aws.amazon.com/terms/",
-      "reviewed_on": "2026-12-07",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
@@ -239,7 +239,7 @@
       "documentation_url": "https://learn.microsoft.com/en-us/training/support/mcp",
       "license": null,
       "terms_url": "https://learn.microsoft.com/en-us/legal/termsofuse",
-      "reviewed_on": "2026-10-08",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
