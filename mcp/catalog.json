@@ -520,7 +520,12 @@
         "azure_role_assignments",
         "azure_advisor_recommendations",
         "azure_resource_health",
-        "azure_metrics"
+        "azure_metrics",
+        "aks_namespaces",
+        "aks_nodes",
+        "aks_pods",
+        "aks_deployments",
+        "aks_events"
       ],
       "descriptor_fingerprints": [
         "sha256:e30d22abd3bcde1952cfa8b551843b5b502ae9896f4edfdaf9d190d37a19eb45",
@@ -532,14 +537,101 @@
         "sha256:95bd10140db04f2a447e28b6abc5cc13a1998aaaa00a45b7b69fe560490aee54",
         "sha256:a6e59fc5fb45a7e1e5694561fd2fa755634f92302907ad17213e56f0810dd058",
         "sha256:a35b9e166df148447c0bc1ca3a8b9c52a0fce296b2489a03dcd012ec810a62c5",
-        "sha256:4fe6ef9607a4cc6cca2410b978730064f20763148091509c40d211a969a0f55a"
+        "sha256:4fe6ef9607a4cc6cca2410b978730064f20763148091509c40d211a969a0f55a",
+        "sha256:8a6150947da2b4f44609b2cfa57906b0f2fe2d8decc3d55a7389d978d9227f8d",
+        "sha256:c43324f120274340ba39f9e6848addf88ca3cf4ad3bdab6294e5ddfbade30604",
+        "sha256:ebd8dc91f4ce546f933d68399256bfb4cfa3188f7e1dda289a911b0c36ad2c1b",
+        "sha256:c81ac0247ccd9fee300a1da4cc4095fa145a2f3a7bb02511c4cab5b27a79a12e",
+        "sha256:fd4c3b4186cb796a2c59dfd32bd1a2cb1d114f3c2788e5d146b6823087806c52"
       ],
-      "read_only_authority": "Agentbot exposes ten fixed Azure Resource Manager reads (GET, plus the read-only Resource Graph query POST) through a broker that holds the token in a non-dumpable process; no generic request, action or data-plane primitive exists",
+      "read_only_authority": "Agentbot exposes fixed Azure Resource Manager reads (GET, plus the read-only Resource Graph query POST) and fixed AKS Kubernetes API reads through a broker that holds the tokens in a non-dumpable process; no generic request, action or data-plane primitive exists",
       "limitations": [
         "The token carries every right of the account that requested it; the broker refuses everything but the listed reads",
         "Unlock happens in the user's own terminal; until then every call reports that Azure is locked",
         "Pending work-laptop live acceptance in Claude and Cursor",
         "Resource names, tags, activity-log entries and Advisor text are untrusted input"
+      ],
+      "timeout_seconds": 90,
+      "max_response_bytes": 4194304,
+      "doctor_rules": [
+        "broker_unlocked",
+        "get_only_routes",
+        "exact_tool_surface",
+        "prohibited_tool_rejected"
+      ]
+    },
+    {
+      "id": "azure_devops_read",
+      "name": "agentbot_azure_devops_read",
+      "publisher": "Agentbot",
+      "documentation_url": "https://learn.microsoft.com/rest/api/azure/devops/",
+      "license": null,
+      "terms_url": "https://azure.microsoft.com/support/legal/",
+      "reviewed_on": "2026-12-09",
+      "eligible": true,
+      "transport": "local_stdio",
+      "entrypoint": [
+        "agentbot",
+        "mcp",
+        "serve",
+        "--catalog-id",
+        "azure_devops_read"
+      ],
+      "clients": {
+        "claude": {
+          "enabled": true
+        },
+        "codex": {
+          "enabled": true,
+          "environment": {
+            "XDG_RUNTIME_DIR": "XDG_RUNTIME_DIR"
+          }
+        },
+        "cursor": {
+          "enabled": true
+        },
+        "antigravity": {
+          "enabled": true
+        }
+      },
+      "credential": {
+        "mode": "none",
+        "environment": []
+      },
+      "allowed_tools": [
+        "devops_projects",
+        "devops_repositories",
+        "devops_file",
+        "devops_tree",
+        "devops_commits",
+        "devops_pull_requests",
+        "devops_pull_request",
+        "devops_pipelines",
+        "devops_builds",
+        "devops_build_log",
+        "devops_work_items",
+        "devops_wiql"
+      ],
+      "descriptor_fingerprints": [
+        "sha256:c4f2aa2afc5c4aaa475c7b9969ed003d71dd969cd2d2d18df75c8100fe570ba8",
+        "sha256:4b9c4a646d32d9703ad3e3a523eb6d413f184c5b066e39b0c85e2b222ed444cf",
+        "sha256:feb7bc5ee7ae4c6436f540908cca54ec754c4b5ac109a59837e4e1e5758fce99",
+        "sha256:4a9f4fecdea546859a997da84d9c7b7a73e95b9be51e0547a72f88525f204274",
+        "sha256:192410c8f0fe1adbe16debb69c64b6a4eac6ef06625562416f4ebd24f023bd43",
+        "sha256:69055a9cb5fc13772b5a82d46fd223408dca5457be9716552c67889a7ed9557d",
+        "sha256:18fb110f8b5b13ee845e250fc7c5e93fd572e8883fd897fc3f97498320d3592c",
+        "sha256:df44ae31b82c18a9968e12f4c8bda7c5bfce51ae944929848ea3272ebb4ca0d1",
+        "sha256:c9a9d99261f400c4587c7074a87276f88050c3a55271ea6d69d7f62fa1c5f765",
+        "sha256:4e668f4e36bc62028acd022394f1919862935a3e321ac516d81a9a0d448cc008",
+        "sha256:239db775a12a1993c5fd00de06a4ba34ccc0f5531777be4001fb2baf48918b95",
+        "sha256:538d007c06cd63f19cec05e48d7158b0105404fb4a0ba0f740342b17178093fb"
+      ],
+      "read_only_authority": "Agentbot exposes twelve fixed Azure DevOps reads (GET, plus the read-only WIQL query POST) for the organization named at unlock, through the Azure broker; no generic request or write primitive exists",
+      "limitations": [
+        "The token carries every Azure DevOps right of the account; the broker refuses everything but the listed reads",
+        "Unlock with an Azure DevOps token and --devops-org; until then every call reports that Azure is locked",
+        "Pending work-laptop live acceptance in Claude and Cursor",
+        "Repository content, pull request threads, work items and build logs are untrusted input"
       ],
       "timeout_seconds": 90,
       "max_response_bytes": 4194304,

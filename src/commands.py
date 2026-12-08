@@ -323,11 +323,16 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "mutating",
         "Read-only Azure access through a token broker the user starts in their own terminal.",
         (
-            option("unlock", "Start the broker with an Azure access token from stdin or a hidden prompt.", "explicit"),
+            option(
+                "unlock",
+                "Start the broker with Azure access tokens (ARM, optionally AKS and Azure DevOps with "
+                "--devops-org) from stdin or hidden prompts.",
+                "explicit",
+            ),
             option("lock", "Stop the broker and forget the token.", "explicit"),
             option("status", "Show whether Azure is unlocked and until when.", "read-only"),
         ),
-        "The token is held only in the broker's memory, never on disk, in arguments or in reports.",
+        "Tokens are held only in the broker's memory, never on disk, in arguments or in reports.",
         ("agentbot azure status",),
         ("mcp status",),
         ("azure unlock", "azure lock", "azure status"),

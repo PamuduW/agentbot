@@ -7,13 +7,17 @@
     "https://learn.microsoft.com/rest/api/resources/",
     "https://learn.microsoft.com/azure/governance/resource-graph/overview",
     "https://learn.microsoft.com/entra/identity-platform/access-tokens",
-    "https://man7.org/linux/man-pages/man2/prctl.2.html"
+    "https://man7.org/linux/man-pages/man2/prctl.2.html",
+    "https://learn.microsoft.com/azure/aks/kubelogin-authentication",
+    "https://learn.microsoft.com/rest/api/aks/managed-clusters/list-cluster-user-credentials",
+    "https://kubernetes.io/docs/reference/kubernetes-api/"
   ],
   "runtime": {
     "origin": "https://management.azure.com",
     "token_audience": "https://management.azure.com/",
     "credential_holder": "agentbot azure unlock (a non-dumpable broker process started by the user)",
-    "socket": "$XDG_RUNTIME_DIR/agentbot/azure.sock, mode 600, same-user peers only"
+    "socket": "$XDG_RUNTIME_DIR/agentbot/azure.sock, mode 600, same-user peers only",
+    "aks_token_audience": "6dae42f8-4368-4678-94ff-3960e28e3630"
   },
   "tools": [
     {
@@ -55,14 +59,35 @@
     {
       "name": "azure_metrics",
       "descriptor_fingerprint": "sha256:4fe6ef9607a4cc6cca2410b978730064f20763148091509c40d211a969a0f55a"
+    },
+    {
+      "name": "aks_namespaces",
+      "descriptor_fingerprint": "sha256:8a6150947da2b4f44609b2cfa57906b0f2fe2d8decc3d55a7389d978d9227f8d"
+    },
+    {
+      "name": "aks_nodes",
+      "descriptor_fingerprint": "sha256:c43324f120274340ba39f9e6848addf88ca3cf4ad3bdab6294e5ddfbade30604"
+    },
+    {
+      "name": "aks_pods",
+      "descriptor_fingerprint": "sha256:ebd8dc91f4ce546f933d68399256bfb4cfa3188f7e1dda289a911b0c36ad2c1b"
+    },
+    {
+      "name": "aks_deployments",
+      "descriptor_fingerprint": "sha256:c81ac0247ccd9fee300a1da4cc4095fa145a2f3a7bb02511c4cab5b27a79a12e"
+    },
+    {
+      "name": "aks_events",
+      "descriptor_fingerprint": "sha256:fd4c3b4186cb796a2c59dfd32bd1a2cb1d114f3c2788e5d146b6823087806c52"
     }
   ],
   "prohibited": [
-    "any HTTP method other than GET, except POST to the Resource Graph query endpoint",
+    "any HTTP method other than GET, except POST to the Resource Graph query endpoint and the broker's own listClusterUserCredential call, whose response never leaves the broker",
     "action endpoints (list*, regenerate*, start, stop, restart, runCommand)",
+    "Kubernetes Secrets, ConfigMaps, exec, attach, logs, port-forward and proxy",
     "data-plane hosts (Key Vault, Storage, Log Analytics)",
     "redirects and returned URLs",
-    "storing the token on disk, in arguments or in the environment"
+    "storing a token on disk, in arguments or in the environment"
   ],
   "limits": {
     "timeout_seconds": 60,
@@ -71,6 +96,8 @@
   },
   "limitations": [
     "The token carries every right of the account that requested it; the broker sends only the listed reads, but the account itself may be able to change resources.",
-    "Responses are redacted before leaving the broker: a non-empty string under a field named for a password, secret, connection string or key is replaced with a marker."
+    "Responses are redacted before leaving the broker: a non-empty string under a field named for a password, secret, connection string or key is replaced with a marker.",
+    "AKS reads use the AKS-audience token with Kubernetes RBAC; a cluster without Microsoft Entra integration, or a private cluster the laptop cannot reach, fails.",
+    "Kubernetes results drop managedFields and replace container env values and the last-applied-configuration annotation with a marker."
   ]
 }

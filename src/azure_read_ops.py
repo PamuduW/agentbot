@@ -26,6 +26,18 @@ ARM_AUDIENCES = frozenset(
         "https://management.core.windows.net/",
     }
 )
+# The audience (aud claim) of each token the broker accepts, by service.
+SERVICE_AUDIENCES = {
+    "arm": ARM_AUDIENCES,
+    "aks": frozenset({"6dae42f8-4368-4678-94ff-3960e28e3630"}),
+    "devops": frozenset({"499b84ac-1321-427f-aa17-267ca6975798"}),
+}
+SERVICE_LABELS = {"arm": "Azure Resource Manager", "aks": "AKS", "devops": "Azure DevOps"}
+TOKEN_RESOURCES = {
+    "arm": "https://management.azure.com/",
+    "aks": "6dae42f8-4368-4678-94ff-3960e28e3630",
+    "devops": "499b84ac-1321-427f-aa17-267ca6975798",
+}
 MAX_TOKEN_CHARS = 16_384
 MAX_RESPONSE_BYTES = 4_194_304
 API_VERSIONS = {
@@ -66,6 +78,7 @@ class TokenInfo:
     expires_at: int
     tenant_id: str
     account: str
+    service: str = "arm"
 
 
 @dataclass(frozen=True)
@@ -76,6 +89,10 @@ class ArmRequest:
     body: dict[str, Any] | None = None
     # Set when the api-version must come from the provider's own metadata.
     resolve_api_version_for: str | None = None
+    # Which token and host the request is for: arm, aks or devops.
+    service: str = "arm"
+    # For aks: the managed cluster's resource ID.
+    cluster: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,10 +126,13 @@ def token_info(token: str, *, now: datetime | None = None) -> TokenInfo:
     if not isinstance(claims, dict):
         raise AzureReadError("That is not an Azure access token")
     audience = claims.get("aud")
-    if audience not in ARM_AUDIENCES:
+    service = next(
+        (name for name, audiences in SERVICE_AUDIENCES.items() if audience in audiences), None
+    )
+    if service is None:
         raise AzureReadError(
-            "The token is not for Azure Resource Manager; request it with "
-            "--resource https://management.azure.com/"
+            "The token is not for Azure Resource Manager, AKS or Azure DevOps; request it with "
+            "--resource " + " or ".join(TOKEN_RESOURCES.values())
         )
     expires_at = claims.get("exp")
     if isinstance(expires_at, bool) or not isinstance(expires_at, int):
@@ -128,7 +148,7 @@ def token_info(token: str, *, now: datetime | None = None) -> TokenInfo:
          if isinstance(claims.get(key), str) and claims[key]),
         "",
     )
-    return TokenInfo(expires_at=expires_at, tenant_id=tenant, account=_mask(account))
+    return TokenInfo(expires_at=expires_at, tenant_id=tenant, account=_mask(account), service=service)
 
 
 def _schema(properties: dict[str, dict[str, Any]], *required: str) -> dict[str, Any]:
@@ -525,9 +545,21 @@ OPERATIONS: tuple[AzureOperation, ...] = (
 OPERATIONS_BY_NAME = {operation.name: operation for operation in OPERATIONS}
 
 
-def build_request(name: str, arguments: object, *, now: datetime | None = None) -> ArmRequest:
+_POST_PATHS = {
+    "arm": re.compile(r"/providers/Microsoft\.ResourceGraph/resources"),
+    "devops": re.compile(r"/[^/]+/_apis/wit/wiql"),
+}
+
+
+def build_request(
+    name: str,
+    arguments: object,
+    *,
+    now: datetime | None = None,
+    operations: Mapping[str, AzureOperation] | None = None,
+) -> ArmRequest:
     """Validate one call and build its request, or raise AzureReadError."""
-    operation = OPERATIONS_BY_NAME.get(name)
+    operation = (OPERATIONS_BY_NAME if operations is None else operations).get(name)
     if operation is None:
         raise AzureReadError("Unknown Azure read operation")
     if not isinstance(arguments, dict):
@@ -538,8 +570,9 @@ def build_request(name: str, arguments: object, *, now: datetime | None = None) 
     if unknown or missing:
         raise AzureReadError(f"Invalid arguments for {name}")
     request = operation.build(arguments, now or datetime.now(timezone.utc))
-    if request.method == "POST" and request.path != "/providers/Microsoft.ResourceGraph/resources":
-        raise AzureReadError("Only the Resource Graph query may use POST")
+    post_path = _POST_PATHS.get(request.service)
+    if request.method == "POST" and (post_path is None or not post_path.fullmatch(request.path)):
+        raise AzureReadError("Only the Resource Graph and WIQL queries may use POST")
     if request.method not in ("GET", "POST"):
         raise AzureReadError("Only reads are allowed")
     return request

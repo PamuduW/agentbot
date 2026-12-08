@@ -26,10 +26,16 @@ from mcp.types import (
 from mcp import MCPError
 
 from . import azure_broker
-from .azure_read_ops import MAX_RESPONSE_BYTES, OPERATIONS, OPERATIONS_BY_NAME
+from .azure_operations import GROUPS
+from .azure_read_ops import MAX_RESPONSE_BYTES, AzureOperation
 
 
 class AzureReadMcp:
+    def __init__(self, group: str = "azure_read") -> None:
+        self.group = group
+        self.operations: tuple[AzureOperation, ...] = GROUPS[group]
+        self._names = {operation.name for operation in self.operations}
+
     def tools(self) -> tuple[Tool, ...]:
         annotations = ToolAnnotations(
             read_only_hint=True,
@@ -44,11 +50,11 @@ class AzureReadMcp:
                 input_schema=operation.input_schema,
                 annotations=annotations,
             )
-            for operation in OPERATIONS
+            for operation in self.operations
         )
 
     async def call_tool(self, name: str, arguments: dict[str, object]) -> CallToolResult:
-        if name not in OPERATIONS_BY_NAME:
+        if name not in self._names:
             raise MCPError(-32601, f"unknown tool: {name}")
         if not isinstance(arguments, dict):
             raise MCPError(-32602, f"invalid arguments for {name}")
@@ -75,7 +81,8 @@ def build_azure_stdio_server(facade: AzureReadMcp) -> Server[None]:
     async def call_tool(_context: object, params: CallToolRequestParams) -> CallToolResult:
         return await facade.call_tool(params.name, dict(params.arguments or {}))
 
-    return Server("agentbot-azure-read", version="1", on_list_tools=list_tools, on_call_tool=call_tool)
+    server_name = "agentbot-" + facade.group.replace("_", "-")
+    return Server(server_name, version="1", on_list_tools=list_tools, on_call_tool=call_tool)
 
 
 async def run_azure_stdio(facade: AzureReadMcp) -> None:
@@ -85,8 +92,10 @@ async def run_azure_stdio(facade: AzureReadMcp) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argparse.ArgumentParser(prog="agentbot-azure-read").parse_args(argv)
-    asyncio.run(run_azure_stdio(AzureReadMcp()))
+    parser = argparse.ArgumentParser(prog="agentbot-azure-read")
+    parser.add_argument("--group", choices=sorted(GROUPS), default="azure_read")
+    args = parser.parse_args(argv)
+    asyncio.run(run_azure_stdio(AzureReadMcp(args.group)))
     return 0
 
 

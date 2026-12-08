@@ -68,6 +68,7 @@ class McpCatalogTests(unittest.TestCase):
                 "gitlab_read": True,
                 "atlassian_read": True,
                 "azure_read": True,
+                "azure_devops_read": True,
                 # Item 6A: admitted and rejected on 2026-10-08. Kept as the
                 # record of that review; ineligible, so the MCP step removes
                 # it from any machine that registered it.
@@ -194,7 +195,7 @@ class McpCatalogTests(unittest.TestCase):
             if contract.client == "antigravity" and contract.enabled
         }
         self.assertEqual(
-            {"context7", "aws_knowledge", "microsoft_learn", "gitlab_read", "atlassian_read", "azure_read", "github"}, enabled
+            {"context7", "aws_knowledge", "microsoft_learn", "gitlab_read", "atlassian_read", "azure_read", "azure_devops_read", "github"}, enabled
         )
         github = next(entry for entry in catalog.entries if entry.id == "github")
         bridge = next(c for c in github.clients if c.client == "antigravity")

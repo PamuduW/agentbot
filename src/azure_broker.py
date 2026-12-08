@@ -11,26 +11,35 @@ shortly before the token expires.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import ctypes
 import json
 import os
+import re
 import socket
+import ssl
 import stat
 import struct
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from .azure_aks_ops import AKS_HOST_SUFFIX, ALLOWED_PATH, CREDENTIAL_API_VERSION
+from .azure_devops_ops import DEVOPS_ORIGIN, organization
+from .azure_operations import ALL as OPERATIONS
+from .azure_operations import shape
 from .azure_read_ops import (
     API_VERSIONS,
     ARM_ORIGIN,
     MAX_RESPONSE_BYTES,
+    SERVICE_LABELS,
     ArmRequest,
     AzureReadError,
     TokenInfo,
@@ -93,50 +102,109 @@ def make_non_dumpable() -> None:
 def _azure_message(response: httpx.Response, body: bytes) -> str:
     try:
         error = json.loads(body).get("error", {})
-        code, message = str(error.get("code", "")), str(error.get("message", ""))
+        if isinstance(error, dict):
+            code, message = str(error.get("code", "")), str(error.get("message", ""))
+        else:
+            code, message = "", str(json.loads(body).get("message", ""))
     except (ValueError, AttributeError):
         code, message = "", ""
     detail = f"{code}: {message}".strip(": ")[:500]
     return f" ({detail})" if detail else ""
 
 
+@dataclass(frozen=True)
+class Unlock:
+    """Validated tokens, by service, and what to tell the user about them."""
+
+    tokens: Mapping[str, str]
+    infos: Mapping[str, TokenInfo]
+    devops_organization: str | None = None
+
+    @property
+    def expires_at(self) -> int:
+        return min(info.expires_at for info in self.infos.values())
+
+    def summary(self) -> dict[str, Any]:
+        first = next(iter(self.infos.values()))
+        return {
+            "expires_at": self.expires_at,
+            "tenant_id": first.tenant_id,
+            "account": first.account,
+            "services": [name for name in SERVICE_LABELS if name in self.infos],
+            "devops_organization": self.devops_organization,
+        }
+
+
+def prepare(tokens: Sequence[str], devops_organization: str | None = None) -> Unlock:
+    """Classify each token by audience and check they belong together."""
+    if not tokens:
+        raise AzureReadError("No token was given")
+    if len(tokens) > len(SERVICE_LABELS):
+        raise AzureReadError("Give at most one token each for ARM, AKS and Azure DevOps")
+    by_service: dict[str, str] = {}
+    infos: dict[str, TokenInfo] = {}
+    for token in tokens:
+        info = token_info(token)
+        if info.service in infos:
+            raise AzureReadError(f"Two tokens were given for {SERVICE_LABELS[info.service]}")
+        by_service[info.service], infos[info.service] = token, info
+    if len({info.tenant_id for info in infos.values()}) != 1:
+        raise AzureReadError("The tokens come from different tenants")
+    if "devops" in infos and devops_organization is None:
+        raise AzureReadError("An Azure DevOps token needs --devops-org <organization>")
+    if devops_organization is not None:
+        if "devops" not in infos:
+            raise AzureReadError("--devops-org needs an Azure DevOps token")
+        devops_organization = organization(devops_organization)
+    if "aks" in infos and "arm" not in infos:
+        raise AzureReadError("AKS reads also need the Azure Resource Manager token, to find the cluster")
+    return Unlock(by_service, infos, devops_organization)
+
+
+_ORIGINS = {"arm": ARM_ORIGIN, "devops": DEVOPS_ORIGIN}
+_HOSTS = {"arm": "management.azure.com", "devops": "dev.azure.com"}
+_CREDENTIAL_PATH = re.compile(
+    r"/subscriptions/[0-9a-f-]{36}/resourceGroups/[^/]+/providers/"
+    r"Microsoft\.ContainerService/managedClusters/[^/]+/listClusterUserCredential",
+    re.IGNORECASE,
+)
+
+
 class AzureBroker:
     def __init__(
         self,
-        token: str,
-        info: TokenInfo,
+        unlock: Unlock,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self._token = token
-        self.info = info
+        self._unlock = unlock
+        self._transport = transport
         self._clock = clock
-        self._client = httpx.AsyncClient(
-            base_url=ARM_ORIGIN, follow_redirects=False, timeout=60, transport=transport
-        )
+        self._clients = {
+            service: httpx.AsyncClient(
+                base_url=_ORIGINS[service], follow_redirects=False, timeout=60, transport=transport
+            )
+            for service in ("arm", "devops")
+            if service in unlock.tokens
+        }
+        self._clusters: dict[str, tuple[str, httpx.AsyncClient]] = {}
         self._providers: dict[str, object] = {}
         self.stopped = asyncio.Event()
 
     async def close(self) -> None:
-        await self._client.aclose()
+        for client in (*self._clients.values(), *(c for _, c in self._clusters.values())):
+            await client.aclose()
 
     def seconds_left(self) -> float:
-        return self.info.expires_at - EXPIRY_MARGIN_SECONDS - self._clock()
+        return self._unlock.expires_at - EXPIRY_MARGIN_SECONDS - self._clock()
 
     async def handle(self, message: object) -> dict[str, Any]:
         if not isinstance(message, dict):
             return {"ok": False, "code": -32600, "message": "Invalid broker request"}
         operation = message.get("op")
         if operation == "status":
-            return {
-                "ok": True,
-                "result": {
-                    "expires_at": self.info.expires_at,
-                    "tenant_id": self.info.tenant_id,
-                    "account": self.info.account,
-                },
-            }
+            return {"ok": True, "result": self._unlock.summary()}
         if operation == "lock":
             self.stopped.set()
             return {"ok": True, "result": "locked"}
@@ -145,16 +213,26 @@ class AzureBroker:
         if self.seconds_left() <= 0:
             self.stopped.set()
             return {"ok": False, "code": -32000, "message": LOCKED_MESSAGE}
+        name, arguments = str(message.get("name")), message.get("arguments")
         try:
-            request = build_request(str(message.get("name")), message.get("arguments"))
+            request = build_request(name, arguments, operations=OPERATIONS)
         except AzureReadError as error:
             return {"ok": False, "code": -32602, "message": str(error)}
+        if request.service not in self._unlock.tokens:
+            label = SERVICE_LABELS[request.service]
+            return {
+                "ok": False,
+                "code": -32000,
+                "message": f"{label} is not unlocked; unlock again with a {label} token too "
+                "(see agentbot/docs/azure-read.md)",
+            }
         try:
-            return {"ok": True, "result": redact_secrets(await self._send(request))}
+            result = redact_secrets(await self._send(request))
         except BrokerError as error:
             return {"ok": False, "code": error.code, "message": str(error)}
         except httpx.HTTPError:
-            return {"ok": False, "code": -32000, "message": "Azure could not be reached"}
+            return {"ok": False, "code": -32000, "message": f"{SERVICE_LABELS[request.service]} could not be reached"}
+        return {"ok": True, "result": shape(name, arguments if isinstance(arguments, dict) else {}, result)}
 
     async def _api_version_for(self, path: str, type_path: str) -> str:
         subscription = path.split("/")[2]
@@ -176,55 +254,126 @@ class AzureBroker:
             raise BrokerError(-32000, f"No API version found for {namespace}/{types}; pass api_version")
         return version
 
+    async def _cluster(self, cluster: str) -> tuple[str, httpx.AsyncClient]:
+        """The cluster's API server host and a client that trusts only its CA.
+
+        The user credential is fetched with the ARM token and never leaves the
+        broker: only the server address and CA certificate are kept.
+        """
+        key = cluster.lower()
+        if key in self._clusters:
+            return self._clusters[key]
+        path = cluster + "/listClusterUserCredential"
+        data = await self._request(
+            "arm", "POST", path, (("api-version", CREDENTIAL_API_VERSION),), None, internal=True
+        )
+        try:
+            encoded = data["kubeconfigs"][0]["value"]  # type: ignore[index]
+            kubeconfig = base64.b64decode(encoded).decode("utf-8")
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise BrokerError(-32000, "Azure returned no usable credential for this cluster") from None
+        server = re.search(r"^\s*server:\s*(\S+)\s*$", kubeconfig, re.MULTILINE)
+        authority = re.search(r"^\s*certificate-authority-data:\s*(\S+)\s*$", kubeconfig, re.MULTILINE)
+        del kubeconfig, encoded, data
+        if server is None or authority is None:
+            raise BrokerError(-32000, "The cluster credential has no API server or CA certificate")
+        address = httpx.URL(server.group(1).strip("'\""))
+        if address.scheme != "https" or not address.host.endswith(AKS_HOST_SUFFIX):
+            raise BrokerError(-32000, "The cluster's API server is not an AKS address")
+        try:
+            context = ssl.create_default_context(
+                cadata=base64.b64decode(authority.group(1)).decode("ascii")
+            )
+        except (ValueError, ssl.SSLError):
+            raise BrokerError(-32000, "The cluster's CA certificate could not be read") from None
+        client = httpx.AsyncClient(
+            base_url=str(address), verify=context, follow_redirects=False, timeout=60,
+            transport=self._transport,
+        )
+        self._clusters[key] = (address.host, client)
+        return self._clusters[key]
+
     async def _send(self, request: ArmRequest) -> object:
         query = request.query
         if request.resolve_api_version_for is not None:
             version = await self._api_version_for(request.path, request.resolve_api_version_for)
             query = (("api-version", version),)
-        if request.method == "POST":
-            return await self._request("POST", request.path, query, request.body)
-        return await self._get_json(request.path, query)
+        if request.service == "devops":
+            path = f"/{self._unlock.devops_organization}{request.path}"
+            return await self._request("devops", request.method, path, query, request.body)
+        if request.service == "aks":
+            if request.cluster is None:
+                raise BrokerError(-32602, "No cluster was named")
+            return await self._request("aks", "GET", request.path, query, None, cluster=request.cluster)
+        return await self._request("arm", request.method, request.path, query, request.body)
 
     async def _get_json(self, path: str, query: tuple[tuple[str, str], ...]) -> object:
-        return await self._request("GET", path, query, None)
+        return await self._request("arm", "GET", path, query, None)
+
+    def _check(self, service: str, method: str, url: httpx.URL, host: str, *, internal: bool) -> None:
+        """Refuse anything but the listed reads, whatever built the request."""
+        if url.scheme != "https" or url.host != host:
+            raise BrokerError(-32603, f"Refused a request outside {SERVICE_LABELS[service]}")
+        if method == "GET":
+            allowed = service != "aks" or bool(ALLOWED_PATH.fullmatch(url.path))
+        elif method == "POST" and service == "arm":
+            allowed = url.path == "/providers/Microsoft.ResourceGraph/resources" or (
+                internal and bool(_CREDENTIAL_PATH.fullmatch(url.path))
+            )
+        elif method == "POST" and service == "devops":
+            allowed = bool(
+                re.fullmatch(rf"/{re.escape(self._unlock.devops_organization or '')}/[^/]+/_apis/wit/wiql", url.path)
+            )
+        else:
+            allowed = False
+        if not allowed:
+            raise BrokerError(-32603, "Refused a request that is not a read")
+        if service == "devops" and not url.path.startswith(f"/{self._unlock.devops_organization}/"):
+            raise BrokerError(-32603, "Refused a request outside the unlocked Azure DevOps organization")
 
     async def _request(
         self,
+        service: str,
         method: str,
         path: str,
         query: tuple[tuple[str, str], ...],
         body: dict[str, Any] | None,
+        *,
+        cluster: str | None = None,
+        internal: bool = False,
     ) -> object:
-        outgoing = self._client.build_request(
+        if service == "aks":
+            if cluster is None:
+                raise BrokerError(-32602, "No cluster was named")
+            host, client = await self._cluster(cluster)
+        else:
+            host, client = _HOSTS[service], self._clients[service]
+        outgoing = client.build_request(
             method,
             path,
             params=query,
             json=body,
-            headers={"Authorization": f"Bearer {self._token}"},
+            headers={"Authorization": f"Bearer {self._unlock.tokens[service]}", "Accept": "application/json"},
         )
-        if outgoing.url.scheme != "https" or outgoing.url.host != "management.azure.com":
-            raise BrokerError(-32603, "Refused a request outside Azure Resource Manager")
-        if method not in ("GET", "POST") or (
-            method == "POST" and outgoing.url.path != "/providers/Microsoft.ResourceGraph/resources"
-        ):
-            raise BrokerError(-32603, "Refused a request that is not a read")
-        response = await self._client.send(outgoing, stream=True)
+        self._check(service, method, outgoing.url, host, internal=internal)
+        label = SERVICE_LABELS[service]
+        response = await client.send(outgoing, stream=True)
         try:
             chunks: list[bytes] = []
             size = 0
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
                 if size > MAX_RESPONSE_BYTES:
-                    raise BrokerError(-32004, "Azure response limit exceeded; narrow the request")
+                    raise BrokerError(-32004, f"{label} response limit exceeded; narrow the request")
                 chunks.append(chunk)
         finally:
             await response.aclose()
         data = b"".join(chunks)
         status = response.status_code
         if 300 <= status < 400:
-            raise BrokerError(-32000, "Azure returned a redirect, which is not followed")
+            raise BrokerError(-32000, f"{label} returned a redirect, which is not followed")
         if status == 401:
-            raise BrokerError(-32000, "The Azure token expired or was revoked; unlock again")
+            raise BrokerError(-32000, f"The {label} token expired, was revoked or is not accepted; unlock again")
         if status == 403:
             raise BrokerError(
                 -32000,
@@ -233,13 +382,18 @@ class AzureBroker:
             )
         if status == 429:
             retry = response.headers.get("Retry-After", "a few")
-            raise BrokerError(-32000, f"Azure is throttling requests; retry after {retry} seconds")
+            raise BrokerError(-32000, f"{label} is throttling requests; retry after {retry} seconds")
         if status >= 400:
-            raise BrokerError(-32000, f"Azure returned HTTP {status}" + _azure_message(response, data))
+            raise BrokerError(-32000, f"{label} returned HTTP {status}" + _azure_message(response, data))
+        if not data:
+            return {}
         try:
-            return json.loads(data) if data else {}
+            return json.loads(data)
         except ValueError:
-            raise BrokerError(-32000, "Azure returned a response that is not JSON") from None
+            # Azure DevOps serves build logs as plain text.
+            if service == "devops" and response.headers.get("content-type", "").startswith("text/plain"):
+                return {"text": data.decode("utf-8", errors="replace")}
+            raise BrokerError(-32000, f"{label} returned a response that is not JSON") from None
 
 
 def _peer_is_self(writer: asyncio.StreamWriter) -> bool:
@@ -404,9 +558,10 @@ def check_installation(root: Path | None = None) -> None:
         )
 
 
-def start(token: str, *, root: Path | None = None, environ: Mapping[str, str] | None = None) -> TokenInfo:
-    """Start a broker for `token` and return its summary once it is ready."""
-    info = token_info(token)
+def start(
+    unlock: Unlock, *, root: Path | None = None, environ: Mapping[str, str] | None = None
+) -> None:
+    """Start a broker for the validated tokens and return once it is ready."""
     environ = os.environ if environ is None else environ
     lock(socket_path(environ))
     keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
@@ -423,7 +578,8 @@ def start(token: str, *, root: Path | None = None, environ: Mapping[str, str] | 
     )
     if process.stdin is None or process.stdout is None:
         raise BrokerError(-32603, "The Azure broker did not start")
-    process.stdin.write(json.dumps({"token": token}).encode("utf-8"))
+    message = {"tokens": list(unlock.tokens.values()), "devops_organization": unlock.devops_organization}
+    process.stdin.write(json.dumps(message).encode("utf-8"))
     process.stdin.close()
     line = process.stdout.readline()
     process.stdout.close()
@@ -431,7 +587,6 @@ def start(token: str, *, root: Path | None = None, environ: Mapping[str, str] | 
     process.wait(timeout=10)
     if line.strip() != b"ready":
         raise BrokerError(-32603, "The Azure broker did not start")
-    return info
 
 
 def _detach_output() -> None:
@@ -445,8 +600,7 @@ def broker_main() -> int:
     make_non_dumpable()
     try:
         raw = json.loads(sys.stdin.buffer.read(MAX_MESSAGE_BYTES))
-        token = raw["token"]
-        info = token_info(token)
+        unlock = prepare(raw["tokens"], raw.get("devops_organization"))
     except (ValueError, KeyError, TypeError, AzureReadError):
         return 2
     path = socket_path()
@@ -465,7 +619,7 @@ def broker_main() -> int:
         sys.stdout.flush()
         _detach_output()
 
-    asyncio.run(serve(AzureBroker(token, info), path, ready=ready))
+    asyncio.run(serve(AzureBroker(unlock), path, ready=ready))
     return 0
 
 

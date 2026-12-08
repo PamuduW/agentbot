@@ -374,10 +374,12 @@ class McpService:
             except TokenError as error:
                 return "config-invalid", str(error)
             return None
-        if catalog_id == "azure_read":
+        if catalog_id in {"azure_read", "azure_devops_read"}:
             from . import azure_broker
 
-            if azure_broker.status() is None:
+            summary = azure_broker.status()
+            service = "arm" if catalog_id == "azure_read" else "devops"
+            if summary is None or service not in summary.get("services", ["arm"]):
                 return (
                     "auth-reference-missing",
                     "Azure is locked; run `agentbot azure unlock` in your own terminal",
@@ -387,7 +389,7 @@ class McpService:
 
     @staticmethod
     def _item(catalog_id: str, client: str, name: str, status: str, detail: str) -> McpStatusItem:
-        if catalog_id in {"gitlab_read", "atlassian_read", "azure_read"} and status == "auth-reference-missing":
+        if catalog_id in {"gitlab_read", "atlassian_read", "azure_read", "azure_devops_read"} and status == "auth-reference-missing":
             return McpStatusItem(catalog_id, client, name, status, detail, "info")
         severity: Literal["ok", "info", "warning", "error"] = (
             "error"

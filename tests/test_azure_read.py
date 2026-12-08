@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import socket
+import ssl
 import struct
 import subprocess
 import tempfile
@@ -18,6 +19,9 @@ import httpx
 
 from mcp import MCPError
 from src import azure_broker
+from src.azure_aks_ops import ALLOWED_PATH
+from src.azure_operations import ALL as ALL_OPERATIONS
+from src.azure_operations import shape
 from src.azure_read_mcp import AzureReadMcp, build_azure_stdio_server
 from src.azure_read_ops import (
     REDACTED,
@@ -34,6 +38,9 @@ from src.mcp_render import parse_mcp_config, render_mcp_config
 ROOT = Path(__file__).resolve().parents[1]
 SUB = "11111111-2222-3333-4444-555555555555"
 TENANT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+AKS = "6dae42f8-4368-4678-94ff-3960e28e3630"
+DEVOPS = "499b84ac-1321-427f-aa17-267ca6975798"
+CLUSTER = f"/subscriptions/{SUB}/resourceGroups/rg-app/providers/Microsoft.ContainerService/managedClusters/aks-1"
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 VM = f"/subscriptions/{SUB}/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-1"
 STORAGE = f"/subscriptions/{SUB}/resourceGroups/rg-app/providers/Microsoft.Storage/storageAccounts/st1"
@@ -48,6 +55,25 @@ EXPECTED_TOOLS = (
     "azure_advisor_recommendations",
     "azure_resource_health",
     "azure_metrics",
+    "aks_namespaces",
+    "aks_nodes",
+    "aks_pods",
+    "aks_deployments",
+    "aks_events",
+)
+DEVOPS_TOOLS = (
+    "devops_projects",
+    "devops_repositories",
+    "devops_file",
+    "devops_tree",
+    "devops_commits",
+    "devops_pull_requests",
+    "devops_pull_request",
+    "devops_pipelines",
+    "devops_builds",
+    "devops_build_log",
+    "devops_work_items",
+    "devops_wiql",
 )
 
 
@@ -75,7 +101,7 @@ class TokenTests(unittest.TestCase):
 
     def test_refuses_wrong_expired_and_malformed_tokens(self) -> None:
         cases = {
-            "audience": make_token(aud="499b84ac-1321-427f-aa17-267ca6975798"),
+            "audience": make_token(aud="https://graph.microsoft.com"),
             "expired": make_token(exp=int(time.time()) - 10),
             "expiring": make_token(exp=int(time.time()) + 30),
             "tenant": make_token(tid="not-a-guid"),
@@ -123,7 +149,7 @@ class RequestTests(unittest.TestCase):
                 "GET", VM + "/providers/Microsoft.Insights/metrics",
             ),
         }
-        self.assertEqual(set(EXPECTED_TOOLS), {name for name, _ in cases})
+        self.assertEqual(set(EXPECTED_TOOLS[:10]), {name for name, _ in cases})
         for (name, arguments), (method, path) in cases.items():
             with self.subTest(name):
                 request = self.build(name, **dict(arguments))
@@ -215,7 +241,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"value": []})
 
         self.broker = azure_broker.AzureBroker(
-            self.token, token_info(self.token), transport=httpx.MockTransport(handle)
+            azure_broker.prepare([self.token]), transport=httpx.MockTransport(handle)
         )
 
     async def asyncTearDown(self) -> None:
@@ -246,7 +272,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
     async def test_errors_are_mapped_without_following_redirects(self) -> None:
         cases = {
             302: "redirect",
-            401: "expired or was revoked",
+            401: "expired, was revoked",
             403: "cannot read this",
             429: "retry after 7",
             500: "HTTP 500",
@@ -280,7 +306,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(TENANT, status["result"]["tenant_id"])
         self.assertNotIn(self.token, json.dumps(status))
         expired = azure_broker.AzureBroker(
-            self.token, token_info(self.token), clock=lambda: time.time() + 7200
+            azure_broker.prepare([self.token]), clock=lambda: time.time() + 7200
         )
         reply = await expired.handle({"op": "call", "name": "azure_subscriptions", "arguments": {}})
         await expired.close()
@@ -298,7 +324,7 @@ class SocketTests(unittest.IsolatedAsyncioTestCase):
             path = Path(directory) / "agentbot" / "azure.sock"
             token = make_token()
             transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"value": [SUB]}))
-            broker = azure_broker.AzureBroker(token, token_info(token), transport=transport)
+            broker = azure_broker.AzureBroker(azure_broker.prepare([token]), transport=transport)
             ready = asyncio.Event()
             task = asyncio.create_task(azure_broker.serve(broker, path, ready=ready.set))
             await asyncio.wait_for(ready.wait(), 5)
@@ -320,7 +346,7 @@ class SocketTests(unittest.IsolatedAsyncioTestCase):
             path = azure_broker.socket_path()
             token = make_token()
             transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"value": ["rg-app"]}))
-            broker = azure_broker.AzureBroker(token, token_info(token), transport=transport)
+            broker = azure_broker.AzureBroker(azure_broker.prepare([token]), transport=transport)
             ready = asyncio.Event()
             task = asyncio.create_task(azure_broker.serve(broker, path, ready=ready.set))
             await asyncio.wait_for(ready.wait(), 5)
@@ -365,6 +391,242 @@ class ContractTests(unittest.TestCase):
         capabilities = build_azure_stdio_server(AzureReadMcp()).get_capabilities()
         self.assertIsNone(capabilities.prompts)
         self.assertIsNone(capabilities.resources)
+
+
+class UnlockTests(unittest.TestCase):
+    def test_tokens_are_classified_and_must_belong_together(self) -> None:
+        unlock = azure_broker.prepare([make_token(aud=DEVOPS), make_token()], "contoso")
+        self.assertEqual(["arm", "devops"], unlock.summary()["services"])
+        refused = {
+            "duplicate": ([make_token(), make_token()], None),
+            "tenants": ([make_token(), make_token(aud=AKS, tid="bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")], None),
+            "no organization": ([make_token(aud=DEVOPS)], None),
+            "organization without token": ([make_token()], "contoso"),
+            "bad organization": ([make_token(aud=DEVOPS)], "contoso/../x"),
+            "aks alone": ([make_token(aud=AKS)], None),
+            "none": ([], None),
+        }
+        for name, (tokens, organization) in refused.items():
+            with self.subTest(name), self.assertRaises(AzureReadError):
+                azure_broker.prepare(tokens, organization)
+
+
+class DevOpsRequestTests(unittest.TestCase):
+    def build(self, name: str, **arguments: object):
+        return build_request(name, arguments, now=NOW, operations=ALL_OPERATIONS)
+
+    def test_each_operation_builds_a_fixed_read(self) -> None:
+        repo = {"project": "Web App", "repository": "api"}
+        cases = {
+            "devops_projects": ({}, "/_apis/projects"),
+            "devops_repositories": ({"project": "Web App"}, "/Web%20App/_apis/git/repositories"),
+            "devops_file": ({**repo, "path": "/src/a.py", "branch": "main"}, "/Web%20App/_apis/git/repositories/api/items"),
+            "devops_tree": (repo, "/Web%20App/_apis/git/repositories/api/items"),
+            "devops_commits": (repo, "/Web%20App/_apis/git/repositories/api/commits"),
+            "devops_pull_requests": ({"project": "Web App"}, "/Web%20App/_apis/git/pullrequests"),
+            "devops_pull_request": ({**repo, "pull_request_id": 7, "threads": True},
+                                    "/Web%20App/_apis/git/repositories/api/pullRequests/7/threads"),
+            "devops_pipelines": ({"project": "Web App", "pipeline_id": 3}, "/Web%20App/_apis/pipelines/3/runs"),
+            "devops_builds": ({"project": "Web App", "branch": "main"}, "/Web%20App/_apis/build/builds"),
+            "devops_build_log": ({"project": "Web App", "build_id": 9, "log_id": 4, "start_line": 10, "lines": 5},
+                                 "/Web%20App/_apis/build/builds/9/logs/4"),
+            "devops_work_items": ({"ids": [1, 2]}, "/_apis/wit/workitems"),
+            "devops_wiql": ({"project": "Web App", "query": "SELECT [System.Id] FROM WorkItems"},
+                            "/Web%20App/_apis/wit/wiql"),
+        }
+        self.assertEqual(set(DEVOPS_TOOLS), set(cases))
+        for name, (arguments, path) in cases.items():
+            with self.subTest(name):
+                request = self.build(name, **arguments)
+                self.assertEqual(("devops", path), (request.service, request.path))
+                self.assertEqual(name == "devops_wiql", request.method == "POST")
+        log = self.build("devops_build_log", project="p", build_id=9, log_id=4, start_line=10, lines=5)
+        self.assertIn(("endLine", "14"), log.query)
+
+    def test_malformed_requests_are_refused(self) -> None:
+        refused = [
+            ("devops_repositories", {"project": "a/b"}),
+            ("devops_repositories", {"project": ".."}),
+            ("devops_file", {"project": "p", "repository": "r", "path": "/a/../b"}),
+            ("devops_file", {"project": "p", "repository": "r", "path": "a.py"}),
+            ("devops_commits", {"project": "p", "repository": "r", "branch": "a..b"}),
+            ("devops_pull_requests", {"project": "p", "status": "merged"}),
+            ("devops_work_items", {"ids": []}),
+            ("devops_work_items", {"ids": [True]}),
+            ("devops_wiql", {"project": "p", "query": "DELETE FROM WorkItems"}),
+            ("devops_build_log", {"project": "p", "build_id": 1, "log_id": 1, "lines": 9000}),
+        ]
+        for name, arguments in refused:
+            with self.subTest(name=name, arguments=arguments), self.assertRaises(AzureReadError):
+                self.build(name, **arguments)
+
+
+class AksRequestTests(unittest.TestCase):
+    def build(self, name: str, **arguments: object):
+        return build_request(name, arguments, now=NOW, operations=ALL_OPERATIONS)
+
+    def test_reads_name_the_cluster_and_a_fixed_path(self) -> None:
+        cases = {
+            ("aks_namespaces", ()): "/api/v1/namespaces",
+            ("aks_nodes", ()): "/api/v1/nodes",
+            ("aks_pods", ()): "/api/v1/pods",
+            ("aks_pods", (("namespace", "web"),)): "/api/v1/namespaces/web/pods",
+            ("aks_deployments", (("namespace", "web"),)): "/apis/apps/v1/namespaces/web/deployments",
+            ("aks_events", (("object_name", "web-1"),)): "/api/v1/events",
+        }
+        for (name, extra), path in cases.items():
+            with self.subTest(name=name, extra=extra):
+                request = self.build(name, cluster_id=CLUSTER, **dict(extra))
+                self.assertEqual(("aks", "GET", path, CLUSTER), (request.service, request.method, request.path, request.cluster))
+                self.assertTrue(ALLOWED_PATH.fullmatch(request.path))
+
+    def test_malformed_requests_are_refused(self) -> None:
+        refused = [
+            ("aks_pods", {"cluster_id": VM}),
+            ("aks_pods", {"cluster_id": CLUSTER + "/agentPools/p1"}),
+            ("aks_pods", {"cluster_id": CLUSTER, "namespace": "Web"}),
+            ("aks_pods", {"cluster_id": CLUSTER, "namespace": "../secrets"}),
+            ("aks_pods", {"cluster_id": CLUSTER, "label_selector": "app=web&x=1"}),
+            ("aks_events", {"cluster_id": CLUSTER, "object_name": "a,b"}),
+            ("aks_nodes", {"cluster_id": CLUSTER, "limit": 5000}),
+        ]
+        for name, arguments in refused:
+            with self.subTest(name=name, arguments=arguments), self.assertRaises(AzureReadError):
+                self.build(name, **arguments)
+        self.assertIsNone(ALLOWED_PATH.fullmatch("/api/v1/namespaces/web/secrets"))
+        self.assertIsNone(ALLOWED_PATH.fullmatch("/api/v1/namespaces/web/pods/web-1/exec"))
+
+    def test_kubernetes_results_lose_env_values_and_copied_manifests(self) -> None:
+        pod = {
+            "metadata": {"name": "web-1", "namespace": "web", "managedFields": [{"x": 1}],
+                         "annotations": {"kubectl.kubernetes.io/last-applied-configuration": "{...}", "team": "a"}},
+            "spec": {"nodeName": "node-1", "containers": [{"env": [{"name": "DB", "value": "pw"},
+                                                                  {"name": "REF", "valueFrom": {}}]}]},
+            "status": {"phase": "Running", "startTime": "t",
+                       "containerStatuses": [{"ready": False, "restartCount": 3,
+                                              "state": {"waiting": {"reason": "CrashLoopBackOff"}}}]},
+        }
+        shaped = shape("aks_pods", {"summary": False}, {"items": [pod]})
+        item = shaped["items"][0]
+        self.assertNotIn("managedFields", item["metadata"])
+        self.assertEqual(REDACTED, item["metadata"]["annotations"]["kubectl.kubernetes.io/last-applied-configuration"])
+        self.assertEqual("a", item["metadata"]["annotations"]["team"])
+        self.assertEqual([{"name": "DB", "value": REDACTED}, {"name": "REF", "valueFrom": {}}],
+                         item["spec"]["containers"][0]["env"])
+        summary = shape("aks_pods", {}, {"items": [pod], "metadata": {"continue": "c"}})
+        self.assertEqual(
+            {"pods": [{"namespace": "web", "name": "web-1", "phase": "Running", "ready": "0/1", "restarts": 3,
+                       "waiting": ["CrashLoopBackOff"], "node": "node-1", "started": "t"}], "continue": "c"},
+            summary,
+        )
+
+
+class MultiServiceBrokerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.tokens = {"arm": make_token(), "aks": make_token(aud=AKS), "devops": make_token(aud=DEVOPS)}
+        self.requests: list[httpx.Request] = []
+        kubeconfig = (
+            "apiVersion: v1\nclusters:\n- cluster:\n    certificate-authority-data: "
+            + base64.b64encode(b"-----BEGIN CERTIFICATE-----").decode()
+            + "\n    server: https://aks-1-dns.hcp.westeurope.azmk8s.io:443\n  name: aks-1\n"
+            "users:\n- user:\n    client-key-data: c2VjcmV0\n"
+        )
+        self.credential = {"kubeconfigs": [{"name": "clusterUser", "value": base64.b64encode(kubeconfig.encode()).decode()}]}
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            if request.url.path.endswith("/listClusterUserCredential"):
+                return httpx.Response(200, json=self.credential)
+            if request.url.path.endswith("/logs/4"):
+                return httpx.Response(200, text="line one\n", headers={"content-type": "text/plain"})
+            return httpx.Response(200, json={"items": [], "value": []})
+
+        self.context = patch("src.azure_broker.ssl.create_default_context", return_value=ssl.create_default_context())
+        self.create_context = self.context.start()
+        self.broker = azure_broker.AzureBroker(
+            azure_broker.prepare(list(self.tokens.values()), "contoso"), transport=httpx.MockTransport(handle)
+        )
+
+    async def asyncTearDown(self) -> None:
+        self.context.stop()
+        await self.broker.close()
+
+    async def call(self, name: str, **arguments: object) -> dict:
+        return await self.broker.handle({"op": "call", "name": name, "arguments": arguments})
+
+    async def test_devops_reads_go_to_the_unlocked_organization(self) -> None:
+        reply = await self.call("devops_repositories", project="Web App")
+        self.assertTrue(reply["ok"], reply)
+        sent = self.requests[-1]
+        self.assertEqual(("GET", "dev.azure.com", "/contoso/Web%20App/_apis/git/repositories"),
+                         (sent.method, sent.url.host, sent.url.raw_path.decode().split("?")[0]))
+        self.assertEqual(f"Bearer {self.tokens['devops']}", sent.headers["Authorization"])
+        wiql = await self.call("devops_wiql", project="p", query="SELECT [System.Id] FROM WorkItems")
+        self.assertTrue(wiql["ok"], wiql)
+        self.assertEqual(("POST", "/contoso/p/_apis/wit/wiql"), (self.requests[-1].method, self.requests[-1].url.path))
+        log = await self.call("devops_build_log", project="p", build_id=9, log_id=4)
+        self.assertEqual({"text": "line one\n"}, log["result"])
+
+    async def test_aks_reads_use_the_cluster_ca_and_the_aks_token(self) -> None:
+        reply = await self.call("aks_pods", cluster_id=CLUSTER, namespace="web")
+        self.assertTrue(reply["ok"], reply)
+        credential, read = self.requests
+        self.assertEqual(("POST", "management.azure.com"), (credential.method, credential.url.host))
+        self.assertEqual(f"Bearer {self.tokens['arm']}", credential.headers["Authorization"])
+        self.assertEqual(("GET", "aks-1-dns.hcp.westeurope.azmk8s.io", "/api/v1/namespaces/web/pods"),
+                         (read.method, read.url.host, read.url.path))
+        self.assertEqual(f"Bearer {self.tokens['aks']}", read.headers["Authorization"])
+        self.assertEqual("-----BEGIN CERTIFICATE-----", self.create_context.call_args.kwargs["cadata"])
+        self.assertEqual({"pods": [], "continue": None}, reply["result"])
+        self.assertNotIn("c2VjcmV0", json.dumps(reply))
+        await self.call("aks_nodes", cluster_id=CLUSTER)
+        self.assertEqual(1, sum(r.url.path.endswith("listClusterUserCredential") for r in self.requests))
+
+    async def test_aks_server_outside_azure_is_refused(self) -> None:
+        kubeconfig = "    certificate-authority-data: eA==\n    server: https://evil.example:443\n"
+        self.credential["kubeconfigs"][0]["value"] = base64.b64encode(kubeconfig.encode()).decode()
+        reply = await self.call("aks_nodes", cluster_id=CLUSTER)
+        self.assertIn("not an AKS address", reply["message"])
+        self.assertEqual(1, len(self.requests))
+
+    async def test_a_service_that_was_not_unlocked_says_so(self) -> None:
+        broker = azure_broker.AzureBroker(azure_broker.prepare([self.tokens["arm"]]))
+        reply = await broker.handle({"op": "call", "name": "devops_projects", "arguments": {}})
+        await broker.close()
+        self.assertIn("Azure DevOps is not unlocked", reply["message"])
+        status = await self.broker.handle({"op": "status"})
+        self.assertEqual(["arm", "aks", "devops"], status["result"]["services"])
+        self.assertEqual("contoso", status["result"]["devops_organization"])
+
+    async def test_the_final_check_refuses_writes_whatever_builds_them(self) -> None:
+        url = httpx.URL
+        cases = [
+            ("arm", "DELETE", url("https://management.azure.com/subscriptions/x"), "management.azure.com", False),
+            ("arm", "POST", url(f"https://management.azure.com{CLUSTER}/listClusterUserCredential"),
+             "management.azure.com", False),
+            ("devops", "POST", url("https://dev.azure.com/contoso/p/_apis/git/repositories"), "dev.azure.com", False),
+            ("devops", "GET", url("https://dev.azure.com/other/_apis/projects"), "dev.azure.com", False),
+            ("aks", "GET", url("https://a.azmk8s.io/api/v1/namespaces/web/secrets"), "a.azmk8s.io", False),
+            ("arm", "GET", url("https://evil.example/subscriptions"), "management.azure.com", False),
+        ]
+        for service, method, address, host, internal in cases:
+            with self.subTest(service=service, method=method, url=str(address)), self.assertRaises(azure_broker.BrokerError):
+                self.broker._check(service, method, address, host, internal=internal)
+
+
+class DevOpsContractTests(unittest.TestCase):
+    def test_devops_surface_matches_contract_and_catalog(self) -> None:
+        tools = AzureReadMcp("azure_devops_read").tools()
+        self.assertEqual(DEVOPS_TOOLS, tuple(tool.name for tool in tools))
+        contract = json.loads((ROOT / "mcp/contracts/azure_devops_read.json").read_text())
+        self.assertEqual(
+            {item["name"]: item["descriptor_fingerprint"] for item in contract["tools"]},
+            {tool.name: descriptor_fingerprint(tool) for tool in tools},
+        )
+        entry = next(e for e in load_mcp_catalog(ROOT / "mcp/catalog.json").entries if e.id == "azure_devops_read")
+        self.assertEqual(DEVOPS_TOOLS, entry.allowed_tools)
+        self.assertEqual(tuple(descriptor_fingerprint(t) for t in tools), entry.descriptor_fingerprints)
+        self.assertEqual(("agentbot", "mcp", "serve", "--catalog-id", "azure_devops_read"), tuple(entry.entrypoint))
 
 
 class InstallationCheckTests(unittest.TestCase):
@@ -417,12 +679,24 @@ class CliTests(unittest.TestCase):
             self.assertEqual(0, self.run_cli("azure", "lock")[0])
             bad = make_token(aud="https://graph.microsoft.com")
             with patch.object(azure_broker, "check_installation"), patch.object(azure_broker, "start") as start:
-                start.side_effect = AzureReadError("The token is not for Azure Resource Manager")
                 code, out, err = self.run_cli("azure", "unlock", "--stdin", stdin=bad + "\n")
             self.assertEqual(1, code)
-            self.assertIn("not for Azure Resource Manager", err)
+            self.assertIn("not for Azure Resource Manager, AKS or Azure DevOps", err)
             self.assertNotIn(bad, out + err)
-            start.assert_called_once_with(bad)
+            start.assert_not_called()
+
+    def test_unlock_with_three_tokens_reports_each_service(self) -> None:
+        tokens = [make_token(), make_token(aud=AKS), make_token(aud=DEVOPS)]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_RUNTIME_DIR": directory}):
+            with patch.object(azure_broker, "check_installation"), patch.object(azure_broker, "start") as start:
+                code, out, err = self.run_cli(
+                    "azure", "unlock", "--stdin", "--devops-org", "contoso", stdin="\n".join(tokens) + "\n"
+                )
+        self.assertEqual((0, ""), (code, err))
+        self.assertIn("Azure Resource Manager, AKS, Azure DevOps (organization contoso)", out)
+        self.assertEqual({"arm", "aks", "devops"}, set(start.call_args.args[0].tokens))
+        for token in tokens:
+            self.assertNotIn(token, out)
 
 
 @unittest.skipUnless(Path("/proc/self/status").exists(), "needs Linux /proc")
@@ -432,8 +706,7 @@ class BrokerProcessTests(unittest.TestCase):
             os.chmod(directory, 0o700)
             environ = dict(os.environ, XDG_RUNTIME_DIR=directory)
             token = make_token()
-            info = azure_broker.start(token, root=ROOT, environ=environ)
-            self.assertEqual(TENANT, info.tenant_id)
+            azure_broker.start(azure_broker.prepare([token]), root=ROOT, environ=environ)
             path = azure_broker.socket_path(environ)
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:

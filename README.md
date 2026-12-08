@@ -985,10 +985,12 @@ Live site and native-client acceptance remain pending.
 
 ### Azure read MCP
 
-`azure_read` exposes ten fixed Azure Resource Manager reads (resources,
-Resource Graph, activity log, role assignments, Advisor, health and metrics)
-and no way to change anything. Its token lives only in a broker you start from
-your own terminal, which agents cannot read:
+`azure_read` exposes fixed Azure Resource Manager reads (resources, Resource
+Graph, activity log, role assignments, Advisor, health and metrics) and, with
+an AKS token, pod, node, deployment and event reads; `azure_devops_read`
+reads Azure DevOps repositories, pull requests, pipelines, builds and work
+items. Neither can change anything. The tokens live only in a broker you start
+from your own terminal, which agents cannot read:
 
 ```bash
 az login
@@ -999,6 +1001,7 @@ agentbot azure status
 agentbot azure lock
 ```
 
+For AKS and Azure DevOps, pipe in their tokens too and add `--devops-org`.
 Until you unlock, every call reports that Azure is locked. See
 [how it works, its limits and the remaining risk](docs/azure-read.md).
 Work-laptop live acceptance is pending.

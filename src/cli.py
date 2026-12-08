@@ -1429,46 +1429,67 @@ def _add_azure_parser(subparsers: argparse._SubParsersAction) -> None:
         "azure", help="Unlock, lock or inspect read-only Azure access through the token broker"
     )
     azure_sub = azure.add_subparsers(dest="azure_command", required=True)
-    unlock = azure_sub.add_parser("unlock", help="Start the broker with an Azure access token")
-    unlock.add_argument("--stdin", action="store_true", help="Read the token from standard input")
+    unlock = azure_sub.add_parser("unlock", help="Start the broker with Azure access tokens")
+    unlock.add_argument(
+        "--stdin", action="store_true", help="Read the tokens from standard input, separated by whitespace"
+    )
+    unlock.add_argument("--devops-org", help="Azure DevOps organization, with an Azure DevOps token")
     azure_sub.add_parser("lock", help="Stop the broker and forget the token")
     azure_sub.add_parser("status", help="Show whether Azure is unlocked, and until when")
 
 
-def _handle_azure(context: CommandContext) -> int:
+def _describe_unlock(summary: dict[str, Any]) -> str:
     from datetime import datetime
 
+    from .azure_read_ops import SERVICE_LABELS
+
+    until = datetime.fromtimestamp(int(summary["expires_at"])).strftime("%H:%M")
+    services = ", ".join(SERVICE_LABELS[name] for name in summary.get("services", ["arm"]))
+    organization = summary.get("devops_organization")
+    if organization:
+        services += f" (organization {organization})"
+    return f"until {until}: {services}; tenant {summary['tenant_id']}, {summary['account']}"
+
+
+def _read_azure_tokens(from_stdin: bool) -> list[str]:
+    from .azure_read_ops import MAX_TOKEN_CHARS, SERVICE_LABELS
+
+    if from_stdin:
+        return sys.stdin.read((MAX_TOKEN_CHARS + 2) * len(SERVICE_LABELS)).split()
+    import getpass
+
+    tokens = [getpass.getpass("  Azure access token (input hidden): ").strip()]
+    while len(tokens) < len(SERVICE_LABELS):
+        more = getpass.getpass("  Another token (AKS or Azure DevOps), or Enter to finish: ").strip()
+        if not more:
+            break
+        tokens.append(more)
+    return [token for token in tokens if token]
+
+
+def _handle_azure(context: CommandContext) -> int:
     from . import azure_broker
-    from .azure_read_ops import MAX_TOKEN_CHARS, AzureReadError
+    from .azure_read_ops import AzureReadError
 
     command = context.args.azure_command
     if command == "status":
         summary = azure_broker.status()
-        if summary is None:
-            print("  Azure is locked.")
-            return 0
-        until = datetime.fromtimestamp(int(summary["expires_at"])).strftime("%H:%M")
-        print(f"  Azure is unlocked until {until} (tenant {summary['tenant_id']}, {summary['account']}).")
+        print("  Azure is locked." if summary is None else f"  Azure is unlocked {_describe_unlock(summary)}.")
         return 0
     if command == "lock":
         print("  Azure locked." if azure_broker.lock() else "  Azure was already locked.")
         return 0
-    if context.args.stdin:
-        token = sys.stdin.read(MAX_TOKEN_CHARS + 2).strip()
-    else:
-        import getpass
-
-        token = getpass.getpass("  Azure access token (input hidden): ").strip()
+    tokens = _read_azure_tokens(context.args.stdin)
     try:
+        unlock = azure_broker.prepare(tokens, context.args.devops_org)
         azure_broker.check_installation()
-        info = azure_broker.start(token)
+        azure_broker.start(unlock)
     except (AzureReadError, azure_broker.BrokerError, OSError) as error:
         print(f"  {error}", file=sys.stderr)
         return 1
     finally:
-        token = ""
-    until = datetime.fromtimestamp(info.expires_at).strftime("%H:%M")
-    print(f"  Azure unlocked until {until} (tenant {info.tenant_id}, {info.account}).")
+        tokens.clear()
+    print(f"  Azure unlocked {_describe_unlock(unlock.summary())}.")
     print("  Sign out of the Azure CLI now: az logout")
     return 0
 
@@ -1476,10 +1497,10 @@ def _handle_azure(context: CommandContext) -> int:
 def _handle_mcp(context: CommandContext) -> int:
     command = context.args.mcp_command
     if command == "serve":
-        if context.args.catalog_id == "azure_read":
+        if context.args.catalog_id in {"azure_read", "azure_devops_read"}:
             from .azure_read_mcp import main as run_azure
 
-            return run_azure([])
+            return run_azure(["--group", context.args.catalog_id])
         if context.args.catalog_id == "gitlab_read":
             from .gitlab_read_mcp import main as run_gitlab
 

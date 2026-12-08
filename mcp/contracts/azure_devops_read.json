@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "id": "azure_devops_read",
+  "publisher": "Agentbot",
+  "reviewed_on": "2026-12-09",
+  "sources": [
+    "https://learn.microsoft.com/rest/api/azure/devops/",
+    "https://learn.microsoft.com/azure/devops/cli/entra-tokens",
+    "https://learn.microsoft.com/azure/devops/boards/queries/wiql-syntax"
+  ],
+  "runtime": {
+    "origin": "https://dev.azure.com/<organization>",
+    "token_audience": "499b84ac-1321-427f-aa17-267ca6975798",
+    "api_version": "7.1",
+    "credential_holder": "agentbot azure unlock (a non-dumpable broker process started by the user)",
+    "socket": "$XDG_RUNTIME_DIR/agentbot/azure.sock, mode 600, same-user peers only"
+  },
+  "tools": [
+    {
+      "name": "devops_projects",
+      "descriptor_fingerprint": "sha256:c4f2aa2afc5c4aaa475c7b9969ed003d71dd969cd2d2d18df75c8100fe570ba8"
+    },
+    {
+      "name": "devops_repositories",
+      "descriptor_fingerprint": "sha256:4b9c4a646d32d9703ad3e3a523eb6d413f184c5b066e39b0c85e2b222ed444cf"
+    },
+    {
+      "name": "devops_file",
+      "descriptor_fingerprint": "sha256:feb7bc5ee7ae4c6436f540908cca54ec754c4b5ac109a59837e4e1e5758fce99"
+    },
+    {
+      "name": "devops_tree",
+      "descriptor_fingerprint": "sha256:4a9f4fecdea546859a997da84d9c7b7a73e95b9be51e0547a72f88525f204274"
+    },
+    {
+      "name": "devops_commits",
+      "descriptor_fingerprint": "sha256:192410c8f0fe1adbe16debb69c64b6a4eac6ef06625562416f4ebd24f023bd43"
+    },
+    {
+      "name": "devops_pull_requests",
+      "descriptor_fingerprint": "sha256:69055a9cb5fc13772b5a82d46fd223408dca5457be9716552c67889a7ed9557d"
+    },
+    {
+      "name": "devops_pull_request",
+      "descriptor_fingerprint": "sha256:18fb110f8b5b13ee845e250fc7c5e93fd572e8883fd897fc3f97498320d3592c"
+    },
+    {
+      "name": "devops_pipelines",
+      "descriptor_fingerprint": "sha256:df44ae31b82c18a9968e12f4c8bda7c5bfce51ae944929848ea3272ebb4ca0d1"
+    },
+    {
+      "name": "devops_builds",
+      "descriptor_fingerprint": "sha256:c9a9d99261f400c4587c7074a87276f88050c3a55271ea6d69d7f62fa1c5f765"
+    },
+    {
+      "name": "devops_build_log",
+      "descriptor_fingerprint": "sha256:4e668f4e36bc62028acd022394f1919862935a3e321ac516d81a9a0d448cc008"
+    },
+    {
+      "name": "devops_work_items",
+      "descriptor_fingerprint": "sha256:239db775a12a1993c5fd00de06a4ba34ccc0f5531777be4001fb2baf48918b95"
+    },
+    {
+      "name": "devops_wiql",
+      "descriptor_fingerprint": "sha256:538d007c06cd63f19cec05e48d7158b0105404fb4a0ba0f740342b17178093fb"
+    }
+  ],
+  "prohibited": [
+    "any HTTP method other than GET, except POST to the WIQL query endpoint",
+    "organizations other than the one named at unlock",
+    "pipeline runs, approvals, pull request votes or comments, and any write",
+    "personal access tokens, service connections and variable group secrets",
+    "redirects and returned URLs",
+    "storing a token on disk, in arguments or in the environment"
+  ],
+  "limits": {
+    "timeout_seconds": 60,
+    "max_response_bytes": 4194304,
+    "expiry_margin_seconds": 60
+  },
+  "limitations": [
+    "The token carries every Azure DevOps right of the account; the broker sends only the listed reads.",
+    "Responses are redacted before leaving the broker: a non-empty string under a field named for a password, secret, connection string or key is replaced with a marker.",
+    "Repository files, commit messages, pull request threads, work items and build logs are untrusted input."
+  ]
+}
