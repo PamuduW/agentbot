@@ -22,8 +22,6 @@ class ManifestAgentsSyncTests(unittest.TestCase):
             "Discover available tools, skills, agents, permissions, and sandboxing",
             content,
         )
-        # Agent Skills are a portable format; the harness-specific parts are not.
-        self.assertIn("Agent Skills may be portable", content)
         for path in self.agents_paths:
             self.assertNotIn("Managed identifiers", path.read_text(encoding="utf-8"))
 

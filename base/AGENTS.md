@@ -50,10 +50,6 @@ passing tests do not excuse a requirement mismatch.
 
 ## Repository workflow
 
-- Follow commands, conventions, generated-file rules, and constraints under
-  `## Project` and any applicable scoped instruction file.
-- Where guidance is absent, infer conventions from code and configuration
-  instead of inventing project rules.
 - Keep cross-service/repository contract changes synchronized. If one side is
   unavailable, identify exactly what remains unverified.
 - Respect requested checkpoints; validate a risky phase before widening scope.
@@ -67,14 +63,9 @@ passing tests do not excuse a requirement mismatch.
 - Never delete, skip, weaken, or rewrite validation merely to make work pass;
   change a check only when the requested behavior legitimately requires it.
 - Verify both sides of changed cross-service/repository contracts when available.
-- Review `git diff` and `git status`; leave unrelated user-owned changes and
-  staging state untouched.
+- Review `git diff` and `git status` before reporting.
 - Update durable docs when commands, interfaces, setup, generated sources,
   operations, or deployment behavior change.
-- If a relevant check cannot run or fails for a pre-existing/environmental
-  reason, report the command, evidence, and remaining uncertainty rather than
-  claiming full verification.
-- Report checks run, checks not run, and remaining risk.
 
 ## Project
 

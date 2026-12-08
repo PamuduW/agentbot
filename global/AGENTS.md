@@ -53,7 +53,6 @@ owns project-specific engineering rules.
 
 ## Working style
 
-- Read before editing. Inspect relevant code, tests, docs, and current Git state.
 - Prefer native file/search tools. When shell search is appropriate and `rg` is
   available, prefer it over recursive `grep`. Use whatever path form the active
   tools require, and cite files repository-relative in reports.
@@ -61,9 +60,8 @@ owns project-specific engineering rules.
   comment density. Do not add comments or docstrings the code does not need.
 - Make the smallest coherent change. Avoid speculative abstractions, unrelated
   refactors, opportunistic cleanup, and unnecessary new files.
-- Preserve existing architecture and user-authored content unless the task
-  requires otherwise. Do not create plan/report files unless requested or
-  required by repository convention.
+- Do not create plan/report files unless requested or required by repository
+  convention.
 - For version-sensitive external behavior, prefer current authoritative docs
   when access is available rather than relying on stale memory.
 
@@ -71,9 +69,7 @@ owns project-specific engineering rules.
 
 - Discover available tools, skills, agents, permissions, and sandboxing before
   relying on them. Do not claim unavailable capabilities.
-- Use relevant task-specific skills when available. Agent Skills may be portable
-  across compatible harnesses; tools, scripts, MCP dependencies, permissions,
-  and harness extensions may not be.
+- Use relevant task-specific skills when available.
 - The user's durable memory is the vault behind `agentbot memory` (see the
   `agent-memory` skill). Answer questions about what you remember about the
   user from it, not from client built-in memory, which is advisory and
@@ -99,7 +95,6 @@ owns project-specific engineering rules.
 - Every brief states objective, scope, read/write authority, constraints,
   required evidence, validation target, and return format. Pass task-local
   context, not the whole conversation.
-- Inspect returned findings and diffs before accepting them.
 
 ## Completion reporting
 
