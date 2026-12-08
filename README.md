@@ -837,6 +837,8 @@ Startup and `agentbot mcp status` use the same credential lookup. A non-empty
 `GITLAB_MCP_READ_TOKEN` overrides the saved token; an unset or empty variable
 uses the saved file, so a fresh session needs no manual export. An invalid
 explicit value or an unsafe saved file is refused without showing its contents.
+Without a usable token the server still starts and lists its tools; each call
+fails with that sanitized error until a token is saved, with no client restart.
 The file must have mode `0600` and its directory mode `0700`. Status checks
 credential configuration locally; they do not verify access with GitLab.
 Claude, Cursor and Antigravity inherit optional environment overrides. Codex

@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 import os
-import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -286,9 +286,27 @@ def redact_secrets(payload: object) -> object:
 
 
 class GitLabReadMcp:
-    def __init__(self, client: object) -> None:
-        self.client = client
+    def __init__(
+        self,
+        client: object | None = None,
+        *,
+        load_client: Callable[[], object] | None = None,
+    ) -> None:
+        if (client is None) == (load_client is None):
+            raise ValueError("give exactly one of client or load_client")
+        self._client = client
+        self._load_client = load_client
         self._specs = {spec.name: spec for spec in GITLAB_TOOL_SPECS}
+
+    @property
+    def client(self) -> object:
+        # Loaded on first use and kept, so a server started before the token
+        # was saved picks it up without a client restart.
+        if self._client is None and self._load_client is not None:
+            self._client = self._load_client()
+        if self._client is None:
+            raise TokenError("The GitLab read token is not loaded")
+        return self._client
 
     def tools(self) -> tuple[Tool, ...]:
         annotations = ToolAnnotations(
@@ -312,7 +330,11 @@ class GitLabReadMcp:
         if spec is None:
             raise MCPError(-32601, f"unknown tool: {name}")
         self._validate_arguments(spec, arguments)
-        method = getattr(self.client, spec.method)
+        try:
+            client = self.client
+        except (TokenError, GitLabReadError) as error:
+            raise MCPError(-32000, str(error)) from None
+        method = getattr(client, spec.method)
         try:
             payload = method(**arguments)
         except GitLabReadError as error:
@@ -376,13 +398,12 @@ def main(argv: list[str] | None = None, *, config_home: Path | None = None) -> i
         "--origin", default=os.environ.get("GITLAB_MCP_ORIGIN", "https://gitlab.com")
     )
     args = parser.parse_args(argv)
-    try:
-        token = resolve(config_home or default_paths().config_home, os.environ)
-        client = GitLabReadClient(args.origin, token)
-    except (TokenError, GitLabReadError) as error:
-        print(str(error), file=sys.stderr)
-        return 1
-    asyncio.run(run_gitlab_stdio(GitLabReadMcp(client)))
+    home = config_home or default_paths().config_home
+
+    def load_client() -> GitLabReadClient:
+        return GitLabReadClient(args.origin, resolve(home, os.environ))
+
+    asyncio.run(run_gitlab_stdio(GitLabReadMcp(load_client=load_client)))
     return 0
 
 

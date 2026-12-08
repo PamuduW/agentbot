@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mcp import Client, MCPError
 from src.gitlab_read_client import GitLabReadError
@@ -292,7 +293,7 @@ with patch.object(gitlab_read_mcp, 'run_gitlab_stdio', check):
             self.assertTrue(result.returncode == 0, "saved-token startup failed")
             self.assertTrue(result.stdout == result.stderr == "", "startup produced output")
 
-    def test_startup_errors_are_secret_safe_and_leave_stdout_empty(self) -> None:
+    def test_credential_errors_start_the_server_and_fail_each_call_secret_safely(self) -> None:
         from src import gitlab_read_mcp, gitlab_token
 
         with tempfile.TemporaryDirectory() as directory:
@@ -313,17 +314,37 @@ with patch.object(gitlab_read_mcp, 'run_gitlab_stdio', check):
                     with (
                         patch.dict(os.environ, environment, clear=True),
                         patch("sys.stdout", stdout), patch("sys.stderr", stderr),
-                        patch.object(gitlab_read_mcp, "run_gitlab_stdio") as run,
+                        patch.object(gitlab_read_mcp, "run_gitlab_stdio", new_callable=AsyncMock) as run,
                     ):
                         result = gitlab_read_mcp.main([], config_home=config_home)
-                    self.assertEqual(1, result)
+                        facade = run.call_args.args[0]
+                        self.assertEqual(EXPECTED_TOOLS, tuple(t.name for t in facade.tools()))
+                        with self.assertRaises(MCPError) as caught:
+                            asyncio.run(facade.call_tool("gitlab_project", {"project_id": "1"}))
+                    self.assertEqual(0, result)
+                    self.assertEqual(-32000, caught.exception.code)
+                    self.assertNotIn(token, str(caught.exception))
                     self.assertEqual("", stdout.getvalue())
-                    self.assertTrue(bool(stderr.getvalue()))
-                    self.assertFalse(token in stderr.getvalue())
-                    self.assertNotIn("Traceback", stderr.getvalue())
-                    run.assert_not_called()
+                    self.assertEqual("", stderr.getvalue())
                     if scenario != "missing":
                         path.unlink()
+
+    def test_token_saved_after_startup_is_used_without_restart(self) -> None:
+        from src import gitlab_read_mcp, gitlab_token
+
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory) / "agentbot"
+            token = "glpat-syntheticabcdefghijklmnop"
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(gitlab_read_mcp, "run_gitlab_stdio", new_callable=AsyncMock) as run,
+            ):
+                gitlab_read_mcp.main([], config_home=config_home)
+                facade = run.call_args.args[0]
+                with self.assertRaises(MCPError):
+                    asyncio.run(facade.call_tool("gitlab_project", {"project_id": "1"}))
+                gitlab_token.write(config_home, token)
+                self.assertEqual(token, facade.client.token)
 
     def test_cli_forwards_its_config_directory_to_gitlab_startup(self) -> None:
         from src import cli, gitlab_read_mcp
