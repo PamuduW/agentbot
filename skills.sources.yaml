@@ -277,3 +277,17 @@ sources:
     # and it reads two unbounded files at every session start. The Memory Core
     # plus the Obsidian skills above cover what it was wanted for.
     enabled: false
+
+  - id: trailofbits
+    repo: trailofbits/skills
+    # Added 2026-12-09 after reading each SKILL.md in full. codeql and semgrep
+    # stop when their tool is missing rather than installing it, and semgrep
+    # forces --metrics=off and asks before it scans. sarif-parsing only reads
+    # scan output. agentic-actions-auditor reviews GitHub Actions workflows
+    # that run AI agents, reports without editing, and forbids executing
+    # fetched YAML; it complements zizmor, which Dotfiles installs.
+    skills:
+      - codeql
+      - semgrep
+      - sarif-parsing
+      - agentic-actions-auditor

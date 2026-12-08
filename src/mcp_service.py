@@ -156,11 +156,16 @@ class McpService:
         without it never gains a ~/.gemini folder from this.
         """
         from .antigravity import antigravity_present
+        from .mcp_filter import resolve_executable
 
         include_antigravity = antigravity_present(self.paths)
         groups: dict[tuple[str, ...], list[str]] = {}
         for entry in self.catalog().entries:
             if not entry.eligible:
+                continue
+            if entry.requires_executable and resolve_executable(
+                entry.requires_executable, self.environ, home=self.paths.codex_home.parent
+            ) is None:
                 continue
             clients = tuple(
                 sorted(

@@ -65,6 +65,7 @@ class McpCatalogTests(unittest.TestCase):
                 "context7": True,
                 "aws_knowledge": True,
                 "microsoft_learn": True,
+                "terraform_registry": True,
                 "gitlab_read": True,
                 "atlassian_read": True,
                 "azure_read": True,
@@ -195,7 +196,7 @@ class McpCatalogTests(unittest.TestCase):
             if contract.client == "antigravity" and contract.enabled
         }
         self.assertEqual(
-            {"context7", "aws_knowledge", "microsoft_learn", "gitlab_read", "atlassian_read", "azure_read", "azure_devops_read", "github"}, enabled
+            {"context7", "aws_knowledge", "microsoft_learn", "terraform_registry", "gitlab_read", "atlassian_read", "azure_read", "azure_devops_read", "github"}, enabled
         )
         github = next(entry for entry in catalog.entries if entry.id == "github")
         bridge = next(c for c in github.clients if c.client == "antigravity")

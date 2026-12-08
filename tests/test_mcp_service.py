@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -237,7 +238,9 @@ class McpInstallComponentTests(unittest.TestCase):
         # actually vets rather than a fixture that can drift away from it.
         shipped = Path("mcp/catalog.json").read_text(encoding="utf-8")
         self.catalog_file.write_text(shipped, encoding="utf-8")
-        self.service = McpService(self.paths)
+        # No PATH: an executable this machine happens to have must not change
+        # which entries are selected.
+        self.service = McpService(self.paths, environ={**os.environ, "PATH": ""})
 
     def test_gitlab_status_resolves_saved_and_environment_credentials(self) -> None:
         from src import gitlab_token
@@ -262,12 +265,15 @@ class McpInstallComponentTests(unittest.TestCase):
         self.assertFalse(token in item.detail)
 
     def test_selection_is_every_eligible_entry_and_its_clients(self) -> None:
-        selection, targets = _eligible_selection(self.service)
+        selection, targets = _eligible_selection(McpService(self.paths, environ={"PATH": ""}))
         catalog = self.service.catalog()
         eligible = {entry.id for entry in catalog.entries if entry.eligible}
         ineligible = {entry.id for entry in catalog.entries if not entry.eligible}
+        # An entry whose executable is not installed is held back.
+        needs_binary = {entry.id for entry in catalog.entries if entry.requires_executable}
 
-        self.assertEqual(eligible, set(selection))
+        self.assertEqual({"terraform_registry"}, needs_binary)
+        self.assertEqual(eligible - needs_binary, set(selection))
         self.assertEqual(("claude", "codex", "cursor"), targets)
         # The admission gate still holds even though the shipped catalog now
         # admits every entry: an ineligible one is unreachable through the
@@ -275,6 +281,15 @@ class McpInstallComponentTests(unittest.TestCase):
         self.assertFalse(ineligible & set(selection))
         with self.assertRaises(ValueError):
             self.service.plan(("not_a_catalog_id",), targets)
+
+    def test_an_entry_is_selected_once_its_executable_is_installed(self) -> None:
+        service = McpService(self.paths, environ={"PATH": ""})
+        self.assertNotIn("terraform_registry", _eligible_selection(service)[0])
+        binary = self.root / ".local" / "bin" / "terraform-mcp-server"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n", encoding="utf-8")
+        binary.chmod(0o755)
+        self.assertIn("terraform_registry", _eligible_selection(service)[0])
 
     def test_installed_antigravity_gets_every_entry_it_can_reach(self) -> None:
         agy = self.root / ".local" / "bin" / "agy"

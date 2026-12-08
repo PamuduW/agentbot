@@ -912,6 +912,26 @@ value, token-bearing URL, command argument, or MCP `.env` file. `off` removes
 only unchanged Agentbot-owned entries and does not revoke client-owned OAuth or
 delete environment variables.
 
+### Terraform Registry
+
+`terraform_registry` runs HashiCorp's `terraform-mcp-server` behind the same
+filter, as a local process instead of an HTTPS origin. Its contract fixes the
+command, `terraform-mcp-server stdio --toolsets=registry --log-level=fatal`,
+and pins nine public registry tools: provider, module and policy search,
+details and latest versions. The Terraform Cloud and workspace toolsets are
+never started, and no Terraform token is configured. The filter starts the
+server with only `PATH`, locale, TLS and proxy variables and an empty private
+`HOME` that it removes on close.
+
+Agentbot does not install the binary. The entry is offered only once
+`terraform-mcp-server` is on `PATH` or in `~/.local/bin`; Dotfiles' optional
+`terraform_mcp` component installs it after verifying HashiCorp's release
+signature. Then select it like the overlays above:
+
+```bash
+agentbot mcp setup --select terraform_registry --targets claude codex cursor --yes
+```
+
 ### GitHub admission status
 
 The official GitHub remote is present as an ineligible candidate. Its frozen
