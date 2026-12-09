@@ -273,8 +273,8 @@
         "microsoft_docs_fetch"
       ],
       "descriptor_fingerprints": [
-        "sha256:c51097b359ca6a9b39062c180113fca83e5ac40f33014b9ddb37f267d59fe172",
-        "sha256:d4886260c3c25d496ebafbe145d113829dff6fbec40025560b188432238a4880",
+        "sha256:98ca5c4bf8833235b450687c46a02792767b60917a65a23c8ea5027bf859b6f9",
+        "sha256:f281844daba8f98c6a8041e5723235646188f205c79ac74793b8182b06741274",
         "sha256:7b9a414f1d7326040ba98acd713e448e4c6cde57e649585818ab20a4849fa0c6"
       ],
       "read_only_authority": "Agentbot's local filter exposes only three descriptor-pinned Microsoft Learn search, article, and code-sample tools from the fixed Microsoft HTTPS origin",
