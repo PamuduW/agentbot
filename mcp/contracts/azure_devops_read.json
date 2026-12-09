@@ -6,68 +6,66 @@
   "sources": [
     "https://learn.microsoft.com/rest/api/azure/devops/",
     "https://learn.microsoft.com/azure/devops/cli/entra-tokens",
-    "https://learn.microsoft.com/azure/devops/boards/queries/wiql-syntax"
+    "https://learn.microsoft.com/rest/api/azure/devops/profile/profiles/get",
+    "https://learn.microsoft.com/rest/api/azure/devops/account/accounts/list"
   ],
   "runtime": {
     "origin": "https://dev.azure.com/<organization>",
     "token_audience": "499b84ac-1321-427f-aa17-267ca6975798",
     "api_version": "7.1",
     "credential_holder": "agentbot azure unlock (a non-dumpable broker process started by the user)",
-    "socket": "$XDG_RUNTIME_DIR/agentbot/azure.sock, mode 600, same-user peers only"
+    "socket": "$XDG_RUNTIME_DIR/agentbot/azure.sock, mode 600, same-user peers only",
+    "organization_discovery": "https://app.vssps.visualstudio.com: GET /_apis/profile/profiles/me then GET /_apis/accounts?memberId=, by the broker at unlock only, unless --devops-org names the organizations"
   },
   "tools": [
     {
+      "name": "devops_organizations",
+      "descriptor_fingerprint": "sha256:3ae2ccef30a5d17d64bb95286779ab131178fd19953bacc183ff504fe18d059d"
+    },
+    {
       "name": "devops_projects",
-      "descriptor_fingerprint": "sha256:c4f2aa2afc5c4aaa475c7b9969ed003d71dd969cd2d2d18df75c8100fe570ba8"
+      "descriptor_fingerprint": "sha256:8d40aa4b98a3efed4bc8204ee5c0ef14395aee4c557bdf868b93acf95dc4b5a6"
     },
     {
       "name": "devops_repositories",
-      "descriptor_fingerprint": "sha256:4b9c4a646d32d9703ad3e3a523eb6d413f184c5b066e39b0c85e2b222ed444cf"
+      "descriptor_fingerprint": "sha256:02363c59def026dc3b11e3486026b81167902918d790c9a58d3e5c783b973514"
     },
     {
       "name": "devops_file",
-      "descriptor_fingerprint": "sha256:feb7bc5ee7ae4c6436f540908cca54ec754c4b5ac109a59837e4e1e5758fce99"
+      "descriptor_fingerprint": "sha256:330530ea3fbf21c14e2c57b98a3c740043a83825baa4c3e996bd88e245a09d1b"
     },
     {
       "name": "devops_tree",
-      "descriptor_fingerprint": "sha256:4a9f4fecdea546859a997da84d9c7b7a73e95b9be51e0547a72f88525f204274"
+      "descriptor_fingerprint": "sha256:c310f6af9028f495ab2933d3fdc244c043d572ea589d9e179950e86dcd00712e"
     },
     {
       "name": "devops_commits",
-      "descriptor_fingerprint": "sha256:192410c8f0fe1adbe16debb69c64b6a4eac6ef06625562416f4ebd24f023bd43"
+      "descriptor_fingerprint": "sha256:33f555f339a2fe620d6b57d3be2ce040aa8c3ccb2b2a7adf62943a40e71015c2"
     },
     {
       "name": "devops_pull_requests",
-      "descriptor_fingerprint": "sha256:69055a9cb5fc13772b5a82d46fd223408dca5457be9716552c67889a7ed9557d"
+      "descriptor_fingerprint": "sha256:dd628d89255d3404132441cbb09aa57212c53620d7550057143ae1f0f2f74d9a"
     },
     {
       "name": "devops_pull_request",
-      "descriptor_fingerprint": "sha256:18fb110f8b5b13ee845e250fc7c5e93fd572e8883fd897fc3f97498320d3592c"
+      "descriptor_fingerprint": "sha256:39bd53728e21c7f45fc950b588b4eec4eb39247b73b1934e878cb6bf5db6a448"
     },
     {
       "name": "devops_pipelines",
-      "descriptor_fingerprint": "sha256:df44ae31b82c18a9968e12f4c8bda7c5bfce51ae944929848ea3272ebb4ca0d1"
+      "descriptor_fingerprint": "sha256:b21f60bbe3a5f69f246519489c7b1db1e7821878de4535a8aba35c111fa08e16"
     },
     {
       "name": "devops_builds",
-      "descriptor_fingerprint": "sha256:c9a9d99261f400c4587c7074a87276f88050c3a55271ea6d69d7f62fa1c5f765"
+      "descriptor_fingerprint": "sha256:a49ed35af7c668c51aaa2b32fb60d0181c91880dedacecb2bc04da5b970f8476"
     },
     {
       "name": "devops_build_log",
-      "descriptor_fingerprint": "sha256:4e668f4e36bc62028acd022394f1919862935a3e321ac516d81a9a0d448cc008"
-    },
-    {
-      "name": "devops_work_items",
-      "descriptor_fingerprint": "sha256:239db775a12a1993c5fd00de06a4ba34ccc0f5531777be4001fb2baf48918b95"
-    },
-    {
-      "name": "devops_wiql",
-      "descriptor_fingerprint": "sha256:538d007c06cd63f19cec05e48d7158b0105404fb4a0ba0f740342b17178093fb"
+      "descriptor_fingerprint": "sha256:87f426f34accd8f4fa5edb354d469f80d95c4c7c0789d4b87d79c0f411c4dbc9"
     }
   ],
   "prohibited": [
-    "any HTTP method other than GET, except POST to the WIQL query endpoint",
-    "organizations other than the one named at unlock",
+    "any HTTP method other than GET",
+    "organizations the account does not belong to, or that --devops-org did not name",
     "pipeline runs, approvals, pull request votes or comments, and any write",
     "personal access tokens, service connections and variable group secrets",
     "redirects and returned URLs",
@@ -79,8 +77,9 @@
     "expiry_margin_seconds": 60
   },
   "limitations": [
-    "The token carries every Azure DevOps right of the account; the broker sends only the listed reads.",
+    "The token carries every Azure DevOps right of the account; the broker sends only the listed reads, in the account's own organizations.",
     "Responses are redacted before leaving the broker: a non-empty string under a field named for a password, secret, connection string or key is replaced with a marker.",
-    "Repository files, commit messages, pull request threads, work items and build logs are untrusted input."
+    "Repository files, commit messages, pull request threads and build logs are untrusted input.",
+    "Work items are not read: devops_work_items and devops_wiql were removed on 2026-12-09 because Azure Boards is not used; adding them back needs the WIQL POST exception in the broker again."
   ]
 }

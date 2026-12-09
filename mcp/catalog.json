@@ -594,12 +594,7 @@
         "azure_role_assignments",
         "azure_advisor_recommendations",
         "azure_resource_health",
-        "azure_metrics",
-        "aks_namespaces",
-        "aks_nodes",
-        "aks_pods",
-        "aks_deployments",
-        "aks_events"
+        "azure_metrics"
       ],
       "descriptor_fingerprints": [
         "sha256:e30d22abd3bcde1952cfa8b551843b5b502ae9896f4edfdaf9d190d37a19eb45",
@@ -611,14 +606,9 @@
         "sha256:95bd10140db04f2a447e28b6abc5cc13a1998aaaa00a45b7b69fe560490aee54",
         "sha256:a6e59fc5fb45a7e1e5694561fd2fa755634f92302907ad17213e56f0810dd058",
         "sha256:a35b9e166df148447c0bc1ca3a8b9c52a0fce296b2489a03dcd012ec810a62c5",
-        "sha256:4fe6ef9607a4cc6cca2410b978730064f20763148091509c40d211a969a0f55a",
-        "sha256:8a6150947da2b4f44609b2cfa57906b0f2fe2d8decc3d55a7389d978d9227f8d",
-        "sha256:c43324f120274340ba39f9e6848addf88ca3cf4ad3bdab6294e5ddfbade30604",
-        "sha256:ebd8dc91f4ce546f933d68399256bfb4cfa3188f7e1dda289a911b0c36ad2c1b",
-        "sha256:c81ac0247ccd9fee300a1da4cc4095fa145a2f3a7bb02511c4cab5b27a79a12e",
-        "sha256:fd4c3b4186cb796a2c59dfd32bd1a2cb1d114f3c2788e5d146b6823087806c52"
+        "sha256:4fe6ef9607a4cc6cca2410b978730064f20763148091509c40d211a969a0f55a"
       ],
-      "read_only_authority": "Agentbot exposes fixed Azure Resource Manager reads (GET, plus the read-only Resource Graph query POST) and fixed AKS Kubernetes API reads through a broker that holds the tokens in a non-dumpable process; no generic request, action or data-plane primitive exists",
+      "read_only_authority": "Agentbot exposes fixed Azure Resource Manager reads (GET, plus the read-only Resource Graph query POST) through a broker that holds the tokens in a non-dumpable process; no generic request, action or data-plane primitive exists",
       "limitations": [
         "The token carries every right of the account that requested it; the broker refuses everything but the listed reads",
         "Unlock happens in the user's own terminal; until then every call reports that Azure is locked",
@@ -633,6 +623,75 @@
         "exact_tool_surface",
         "prohibited_tool_rejected"
       ]
+    },
+    {
+      "id": "azure_aks_read",
+      "name": "agentbot_azure_aks_read",
+      "publisher": "Agentbot",
+      "documentation_url": "https://learn.microsoft.com/azure/aks/",
+      "license": null,
+      "terms_url": "https://azure.microsoft.com/support/legal/",
+      "reviewed_on": "2026-12-09",
+      "eligible": true,
+      "transport": "local_stdio",
+      "entrypoint": [
+        "agentbot",
+        "mcp",
+        "serve",
+        "--catalog-id",
+        "azure_aks_read"
+      ],
+      "clients": {
+        "claude": {
+          "enabled": true
+        },
+        "codex": {
+          "enabled": true,
+          "environment": {
+            "XDG_RUNTIME_DIR": "XDG_RUNTIME_DIR"
+          }
+        },
+        "cursor": {
+          "enabled": true
+        },
+        "antigravity": {
+          "enabled": true
+        }
+      },
+      "credential": {
+        "mode": "none",
+        "environment": []
+      },
+      "allowed_tools": [
+        "aks_namespaces",
+        "aks_nodes",
+        "aks_pods",
+        "aks_deployments",
+        "aks_events"
+      ],
+      "descriptor_fingerprints": [
+        "sha256:8a6150947da2b4f44609b2cfa57906b0f2fe2d8decc3d55a7389d978d9227f8d",
+        "sha256:c43324f120274340ba39f9e6848addf88ca3cf4ad3bdab6294e5ddfbade30604",
+        "sha256:ebd8dc91f4ce546f933d68399256bfb4cfa3188f7e1dda289a911b0c36ad2c1b",
+        "sha256:c81ac0247ccd9fee300a1da4cc4095fa145a2f3a7bb02511c4cab5b27a79a12e",
+        "sha256:fd4c3b4186cb796a2c59dfd32bd1a2cb1d114f3c2788e5d146b6823087806c52"
+      ],
+      "read_only_authority": "Agentbot exposes five fixed AKS Kubernetes API GET reads (namespaces, nodes, pods, deployments, events) through the Azure broker, with an AKS-audience token and the cluster's own CA; Secrets, logs and exec are not reachable",
+      "limitations": [
+        "Opt-in: install and update never register it; run agentbot mcp setup --select azure_aks_read",
+        "Unlock with an AKS token beside the ARM token; until then every call reports that AKS is not unlocked",
+        "Pending work-laptop live acceptance; private clusters need the laptop to reach the API server",
+        "Pod, deployment and event text is untrusted input"
+      ],
+      "timeout_seconds": 90,
+      "max_response_bytes": 4194304,
+      "doctor_rules": [
+        "broker_unlocked",
+        "get_only_routes",
+        "exact_tool_surface",
+        "prohibited_tool_rejected"
+      ],
+      "opt_in": true
     },
     {
       "id": "azure_devops_read",
@@ -673,6 +732,7 @@
         "environment": []
       },
       "allowed_tools": [
+        "devops_organizations",
         "devops_projects",
         "devops_repositories",
         "devops_file",
@@ -682,30 +742,27 @@
         "devops_pull_request",
         "devops_pipelines",
         "devops_builds",
-        "devops_build_log",
-        "devops_work_items",
-        "devops_wiql"
+        "devops_build_log"
       ],
       "descriptor_fingerprints": [
-        "sha256:c4f2aa2afc5c4aaa475c7b9969ed003d71dd969cd2d2d18df75c8100fe570ba8",
-        "sha256:4b9c4a646d32d9703ad3e3a523eb6d413f184c5b066e39b0c85e2b222ed444cf",
-        "sha256:feb7bc5ee7ae4c6436f540908cca54ec754c4b5ac109a59837e4e1e5758fce99",
-        "sha256:4a9f4fecdea546859a997da84d9c7b7a73e95b9be51e0547a72f88525f204274",
-        "sha256:192410c8f0fe1adbe16debb69c64b6a4eac6ef06625562416f4ebd24f023bd43",
-        "sha256:69055a9cb5fc13772b5a82d46fd223408dca5457be9716552c67889a7ed9557d",
-        "sha256:18fb110f8b5b13ee845e250fc7c5e93fd572e8883fd897fc3f97498320d3592c",
-        "sha256:df44ae31b82c18a9968e12f4c8bda7c5bfce51ae944929848ea3272ebb4ca0d1",
-        "sha256:c9a9d99261f400c4587c7074a87276f88050c3a55271ea6d69d7f62fa1c5f765",
-        "sha256:4e668f4e36bc62028acd022394f1919862935a3e321ac516d81a9a0d448cc008",
-        "sha256:239db775a12a1993c5fd00de06a4ba34ccc0f5531777be4001fb2baf48918b95",
-        "sha256:538d007c06cd63f19cec05e48d7158b0105404fb4a0ba0f740342b17178093fb"
+        "sha256:3ae2ccef30a5d17d64bb95286779ab131178fd19953bacc183ff504fe18d059d",
+        "sha256:8d40aa4b98a3efed4bc8204ee5c0ef14395aee4c557bdf868b93acf95dc4b5a6",
+        "sha256:02363c59def026dc3b11e3486026b81167902918d790c9a58d3e5c783b973514",
+        "sha256:330530ea3fbf21c14e2c57b98a3c740043a83825baa4c3e996bd88e245a09d1b",
+        "sha256:c310f6af9028f495ab2933d3fdc244c043d572ea589d9e179950e86dcd00712e",
+        "sha256:33f555f339a2fe620d6b57d3be2ce040aa8c3ccb2b2a7adf62943a40e71015c2",
+        "sha256:dd628d89255d3404132441cbb09aa57212c53620d7550057143ae1f0f2f74d9a",
+        "sha256:39bd53728e21c7f45fc950b588b4eec4eb39247b73b1934e878cb6bf5db6a448",
+        "sha256:b21f60bbe3a5f69f246519489c7b1db1e7821878de4535a8aba35c111fa08e16",
+        "sha256:a49ed35af7c668c51aaa2b32fb60d0181c91880dedacecb2bc04da5b970f8476",
+        "sha256:87f426f34accd8f4fa5edb354d469f80d95c4c7c0789d4b87d79c0f411c4dbc9"
       ],
-      "read_only_authority": "Agentbot exposes twelve fixed Azure DevOps reads (GET, plus the read-only WIQL query POST) for the organization named at unlock, through the Azure broker; no generic request or write primitive exists",
+      "read_only_authority": "Agentbot exposes eleven fixed Azure DevOps GET reads in the organizations the account belongs to, found at unlock or named with --devops-org, through the Azure broker; no generic request or write primitive exists",
       "limitations": [
         "The token carries every Azure DevOps right of the account; the broker refuses everything but the listed reads",
-        "Unlock with an Azure DevOps token and --devops-org; until then every call reports that Azure is locked",
+        "Unlock with an Azure DevOps token; until then every call reports that Azure is locked",
         "Pending work-laptop live acceptance in Claude and Cursor",
-        "Repository content, pull request threads, work items and build logs are untrusted input"
+        "Repository content, pull request threads and build logs are untrusted input"
       ],
       "timeout_seconds": 90,
       "max_response_bytes": 4194304,

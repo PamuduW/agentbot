@@ -11,7 +11,9 @@ from .azure_read_ops import OPERATIONS as ARM_OPERATIONS
 from .azure_read_ops import AzureOperation
 
 GROUPS: dict[str, tuple[AzureOperation, ...]] = {
-    "azure_read": ARM_OPERATIONS + AKS_OPERATIONS,
+    "azure_read": ARM_OPERATIONS,
+    # Off by default: an opt-in catalog entry, and it needs an AKS token too.
+    "azure_aks_read": AKS_OPERATIONS,
     "azure_devops_read": DEVOPS_OPERATIONS,
 }
 ALL: dict[str, AzureOperation] = {

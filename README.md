@@ -1006,23 +1006,26 @@ Live site and native-client acceptance remain pending.
 ### Azure read MCP
 
 `azure_read` exposes fixed Azure Resource Manager reads (resources, Resource
-Graph, activity log, role assignments, Advisor, health and metrics) and, with
-an AKS token, pod, node, deployment and event reads; `azure_devops_read`
-reads Azure DevOps repositories, pull requests, pipelines, builds and work
-items. Neither can change anything. The tokens live only in a broker you start
-from your own terminal, which agents cannot read:
+Graph, activity log, role assignments, Advisor, health and metrics);
+`azure_devops_read` reads repositories, pull requests, pipelines and builds in
+every Azure DevOps organization and project the account can see. Neither can
+change anything. The tokens live only in a broker you start from your own
+terminal, which agents cannot read:
 
 ```bash
 az login
-az account get-access-token --resource https://management.azure.com/ --query accessToken -o tsv \
-  | agentbot azure unlock --stdin
+for resource in https://management.azure.com/ \
+    499b84ac-1321-427f-aa17-267ca6975798; do
+  az account get-access-token --resource "$resource" --query accessToken -o tsv
+done | agentbot azure unlock --stdin
 az logout
 agentbot azure status
 agentbot azure lock
 ```
 
-For AKS and Azure DevOps, pipe in their tokens too and add `--devops-org`.
-Until you unlock, every call reports that Azure is locked. See
+Until you unlock, every call reports that Azure is locked. Reads inside AKS
+clusters (`azure_aks_read`) are off by default: an opt-in entry that install
+and update never register. The doc says how to turn it on. See
 [how it works, its limits and the remaining risk](docs/azure-read.md).
 Work-laptop live acceptance is pending.
 

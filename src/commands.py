@@ -325,8 +325,8 @@ COMMANDS: tuple[CommandSpec, ...] = (
         (
             option(
                 "unlock",
-                "Start the broker with Azure access tokens (ARM, optionally AKS and Azure DevOps with "
-                "--devops-org) from stdin or hidden prompts.",
+                "Start the broker with Azure access tokens (ARM, optionally Azure DevOps and AKS) from "
+                "stdin or hidden prompts; --devops-org limits Azure DevOps to named organizations.",
                 "explicit",
             ),
             option("lock", "Stop the broker and forget the token.", "explicit"),

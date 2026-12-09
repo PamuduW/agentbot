@@ -32,7 +32,13 @@ from typing import Any
 import httpx
 
 from .azure_aks_ops import AKS_HOST_SUFFIX, ALLOWED_PATH, CREDENTIAL_API_VERSION
-from .azure_devops_ops import DEVOPS_ORIGIN, organization
+from .azure_devops_ops import (
+    ACCOUNTS_ORIGIN,
+    ACCOUNTS_PATH,
+    DEVOPS_ORIGIN,
+    PROFILE_PATH,
+    organization,
+)
 from .azure_operations import ALL as OPERATIONS
 from .azure_operations import shape
 from .azure_read_ops import (
@@ -118,7 +124,8 @@ class Unlock:
 
     tokens: Mapping[str, str]
     infos: Mapping[str, TokenInfo]
-    devops_organization: str | None = None
+    # Named with --devops-org; empty means the broker finds them at start.
+    devops_organizations: tuple[str, ...] = ()
 
     @property
     def expires_at(self) -> int:
@@ -131,11 +138,11 @@ class Unlock:
             "tenant_id": first.tenant_id,
             "account": first.account,
             "services": [name for name in SERVICE_LABELS if name in self.infos],
-            "devops_organization": self.devops_organization,
+            "devops_organizations": list(self.devops_organizations),
         }
 
 
-def prepare(tokens: Sequence[str], devops_organization: str | None = None) -> Unlock:
+def prepare(tokens: Sequence[str], devops_organizations: Sequence[str] = ()) -> Unlock:
     """Classify each token by audience and check they belong together."""
     if not tokens:
         raise AzureReadError("No token was given")
@@ -150,19 +157,23 @@ def prepare(tokens: Sequence[str], devops_organization: str | None = None) -> Un
         by_service[info.service], infos[info.service] = token, info
     if len({info.tenant_id for info in infos.values()}) != 1:
         raise AzureReadError("The tokens come from different tenants")
-    if "devops" in infos and devops_organization is None:
-        raise AzureReadError("An Azure DevOps token needs --devops-org <organization>")
-    if devops_organization is not None:
-        if "devops" not in infos:
-            raise AzureReadError("--devops-org needs an Azure DevOps token")
-        devops_organization = organization(devops_organization)
+    if devops_organizations and "devops" not in infos:
+        raise AzureReadError("--devops-org needs an Azure DevOps token")
+    named: dict[str, str] = {}
+    for name in devops_organizations:
+        named.setdefault(organization(name).lower(), name)
     if "aks" in infos and "arm" not in infos:
         raise AzureReadError("AKS reads also need the Azure Resource Manager token, to find the cluster")
-    return Unlock(by_service, infos, devops_organization)
+    return Unlock(by_service, infos, tuple(named.values()))
 
 
-_ORIGINS = {"arm": ARM_ORIGIN, "devops": DEVOPS_ORIGIN}
-_HOSTS = {"arm": "management.azure.com", "devops": "dev.azure.com"}
+# "accounts" is where the broker lists the account's Azure DevOps
+# organizations at start; it uses the Azure DevOps token and is never reachable
+# from a call.
+_ORIGINS = {"arm": ARM_ORIGIN, "devops": DEVOPS_ORIGIN, "accounts": ACCOUNTS_ORIGIN}
+_HOSTS = {"arm": "management.azure.com", "devops": "dev.azure.com", "accounts": "app.vssps.visualstudio.com"}
+_TOKEN_FOR = {"accounts": "devops"}
+_LABELS = {**SERVICE_LABELS, "accounts": "Azure DevOps"}
 _CREDENTIAL_PATH = re.compile(
     r"/subscriptions/[0-9a-f-]{36}/resourceGroups/[^/]+/providers/"
     r"Microsoft\.ContainerService/managedClusters/[^/]+/listClusterUserCredential",
@@ -185,9 +196,10 @@ class AzureBroker:
             service: httpx.AsyncClient(
                 base_url=_ORIGINS[service], follow_redirects=False, timeout=60, transport=transport
             )
-            for service in ("arm", "devops")
-            if service in unlock.tokens
+            for service in ("arm", "devops", "accounts")
+            if _TOKEN_FOR.get(service, service) in unlock.tokens
         }
+        self._organizations: tuple[str, ...] = unlock.devops_organizations
         self._clusters: dict[str, tuple[str, httpx.AsyncClient]] = {}
         self._providers: dict[str, object] = {}
         self.stopped = asyncio.Event()
@@ -204,7 +216,9 @@ class AzureBroker:
             return {"ok": False, "code": -32600, "message": "Invalid broker request"}
         operation = message.get("op")
         if operation == "status":
-            return {"ok": True, "result": self._unlock.summary()}
+            summary = self._unlock.summary()
+            summary["devops_organizations"] = list(self._organizations)
+            return {"ok": True, "result": summary}
         if operation == "lock":
             self.stopped.set()
             return {"ok": True, "result": "locked"}
@@ -226,6 +240,8 @@ class AzureBroker:
                 "message": f"{label} is not unlocked; unlock again with a {label} token too "
                 "(see agentbot/docs/azure-read.md)",
             }
+        if request.local:
+            return {"ok": True, "result": {"organizations": list(self._organizations)}}
         try:
             result = redact_secrets(await self._send(request))
         except BrokerError as error:
@@ -233,6 +249,62 @@ class AzureBroker:
         except httpx.HTTPError:
             return {"ok": False, "code": -32000, "message": f"{SERVICE_LABELS[request.service]} could not be reached"}
         return {"ok": True, "result": shape(name, arguments if isinstance(arguments, dict) else {}, result)}
+
+    async def load_organizations(self) -> None:
+        """Find the account's Azure DevOps organizations, unless they were named.
+
+        Two reads at start, both inside the broker: the signed-in profile, then
+        the organizations it is a member of. A call can never reach this host.
+        """
+        if "devops" not in self._unlock.tokens or self._organizations:
+            return
+        failure = "Could not list your Azure DevOps organizations{}; name them with --devops-org"
+        try:
+            profile = await self._request(
+                "accounts", "GET", PROFILE_PATH, (("api-version", "7.1"),), None, internal=True
+            )
+            member = profile.get("id") if isinstance(profile, dict) else None
+            if not isinstance(member, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", member):
+                raise BrokerError(-32603, failure.format(" (no profile ID)"))
+            accounts = await self._request(
+                "accounts", "GET", ACCOUNTS_PATH, (("memberId", member), ("api-version", "7.1")), None,
+                internal=True,
+            )
+        except BrokerError as error:
+            if str(error).startswith("Could not list"):
+                raise
+            raise BrokerError(-32603, failure.format(f" ({error})")) from None
+        except httpx.HTTPError:
+            raise BrokerError(-32603, failure.format(" (Azure DevOps could not be reached)")) from None
+        values = accounts.get("value", []) if isinstance(accounts, dict) else []
+        names: dict[str, str] = {}
+        for account in values if isinstance(values, list) else []:
+            name = account.get("accountName") if isinstance(account, dict) else None
+            try:
+                names.setdefault(organization(name).lower(), organization(name))
+            except AzureReadError:
+                continue
+        if not names:
+            raise BrokerError(
+                -32603, "Your account belongs to no Azure DevOps organization; name one with --devops-org"
+            )
+        self._organizations = tuple(sorted(names.values(), key=str.lower))
+
+    def _organization(self, requested: str | None) -> str:
+        """The organization a call reads: one the account belongs to."""
+        if requested is None:
+            if len(self._organizations) == 1:
+                return self._organizations[0]
+            raise BrokerError(
+                -32602, "Name the organization: one of " + ", ".join(self._organizations)
+            )
+        for known in self._organizations:
+            if known.lower() == requested.lower():
+                return known
+        raise BrokerError(
+            -32602,
+            f"{requested} is not one of your Azure DevOps organizations: " + ", ".join(self._organizations),
+        )
 
     async def _api_version_for(self, path: str, type_path: str) -> str:
         subscription = path.split("/")[2]
@@ -299,7 +371,7 @@ class AzureBroker:
             version = await self._api_version_for(request.path, request.resolve_api_version_for)
             query = (("api-version", version),)
         if request.service == "devops":
-            path = f"/{self._unlock.devops_organization}{request.path}"
+            path = f"/{self._organization(request.organization)}{request.path}"
             return await self._request("devops", request.method, path, query, request.body)
         if request.service == "aks":
             if request.cluster is None:
@@ -313,23 +385,24 @@ class AzureBroker:
     def _check(self, service: str, method: str, url: httpx.URL, host: str, *, internal: bool) -> None:
         """Refuse anything but the listed reads, whatever built the request."""
         if url.scheme != "https" or url.host != host:
-            raise BrokerError(-32603, f"Refused a request outside {SERVICE_LABELS[service]}")
-        if method == "GET":
+            raise BrokerError(-32603, f"Refused a request outside {_LABELS[service]}")
+        if service == "accounts":
+            # Only the two organization-discovery reads, and only at start.
+            allowed = internal and method == "GET" and url.path in (PROFILE_PATH, ACCOUNTS_PATH)
+        elif method == "GET":
             allowed = service != "aks" or bool(ALLOWED_PATH.fullmatch(url.path))
         elif method == "POST" and service == "arm":
             allowed = url.path == "/providers/Microsoft.ResourceGraph/resources" or (
                 internal and bool(_CREDENTIAL_PATH.fullmatch(url.path))
             )
-        elif method == "POST" and service == "devops":
-            allowed = bool(
-                re.fullmatch(rf"/{re.escape(self._unlock.devops_organization or '')}/[^/]+/_apis/wit/wiql", url.path)
-            )
         else:
             allowed = False
         if not allowed:
             raise BrokerError(-32603, "Refused a request that is not a read")
-        if service == "devops" and not url.path.startswith(f"/{self._unlock.devops_organization}/"):
-            raise BrokerError(-32603, "Refused a request outside the unlocked Azure DevOps organization")
+        if service == "devops":
+            first = url.path.split("/")[1] if url.path.count("/") >= 2 else ""
+            if first.lower() not in {name.lower() for name in self._organizations}:
+                raise BrokerError(-32603, "Refused a request outside your Azure DevOps organizations")
 
     async def _request(
         self,
@@ -348,15 +421,16 @@ class AzureBroker:
             host, client = await self._cluster(cluster)
         else:
             host, client = _HOSTS[service], self._clients[service]
+        token = self._unlock.tokens[_TOKEN_FOR.get(service, service)]
         outgoing = client.build_request(
             method,
             path,
             params=query,
             json=body,
-            headers={"Authorization": f"Bearer {self._unlock.tokens[service]}", "Accept": "application/json"},
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         )
         self._check(service, method, outgoing.url, host, internal=internal)
-        label = SERVICE_LABELS[service]
+        label = _LABELS[service]
         response = await client.send(outgoing, stream=True)
         try:
             chunks: list[bytes] = []
@@ -561,7 +635,11 @@ def check_installation(root: Path | None = None) -> None:
 def start(
     unlock: Unlock, *, root: Path | None = None, environ: Mapping[str, str] | None = None
 ) -> None:
-    """Start a broker for the validated tokens and return once it is ready."""
+    """Start a broker for the validated tokens and return once it is ready.
+
+    The broker lists the Azure DevOps organizations before it answers; a
+    failure there comes back as the error this raises.
+    """
     environ = os.environ if environ is None else environ
     lock(socket_path(environ))
     keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
@@ -578,13 +656,15 @@ def start(
     )
     if process.stdin is None or process.stdout is None:
         raise BrokerError(-32603, "The Azure broker did not start")
-    message = {"tokens": list(unlock.tokens.values()), "devops_organization": unlock.devops_organization}
+    message = {"tokens": list(unlock.tokens.values()), "devops_organizations": list(unlock.devops_organizations)}
     process.stdin.write(json.dumps(message).encode("utf-8"))
     process.stdin.close()
     line = process.stdout.readline()
     process.stdout.close()
     # The launched process forks the broker and exits at once.
     process.wait(timeout=10)
+    if line.startswith(b"error "):
+        raise BrokerError(-32603, line[6:].decode("utf-8", errors="replace").strip()[:600])
     if line.strip() != b"ready":
         raise BrokerError(-32603, "The Azure broker did not start")
 
@@ -600,7 +680,7 @@ def broker_main() -> int:
     make_non_dumpable()
     try:
         raw = json.loads(sys.stdin.buffer.read(MAX_MESSAGE_BYTES))
-        unlock = prepare(raw["tokens"], raw.get("devops_organization"))
+        unlock = prepare(raw["tokens"], raw.get("devops_organizations") or ())
     except (ValueError, KeyError, TypeError, AzureReadError):
         return 2
     path = socket_path()
@@ -619,8 +699,19 @@ def broker_main() -> int:
         sys.stdout.flush()
         _detach_output()
 
-    asyncio.run(serve(AzureBroker(unlock), path, ready=ready))
-    return 0
+    async def run() -> int:
+        broker = AzureBroker(unlock)
+        try:
+            await broker.load_organizations()
+        except BrokerError as error:
+            await broker.close()
+            sys.stdout.write(f"error {error}\n")
+            sys.stdout.flush()
+            return 4
+        await serve(broker, path, ready=ready)
+        return 0
+
+    return asyncio.run(run())
 
 
 if __name__ == "__main__":

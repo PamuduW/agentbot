@@ -34,9 +34,10 @@ _ENTRY_KEYS = frozenset(
         "max_response_bytes",
         "doctor_rules",
         "requires_executable",
+        "opt_in",
     }
 )
-_REQUIRED_ENTRY_KEYS = _ENTRY_KEYS - {"origin", "entrypoint", "requires_executable"}
+_REQUIRED_ENTRY_KEYS = _ENTRY_KEYS - {"origin", "entrypoint", "requires_executable", "opt_in"}
 _EXECUTABLE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
 _CLIENT_KEYS = frozenset(
     {"enabled", "url", "command", "args", "environment", "headers", "static_headers"}
@@ -174,6 +175,7 @@ def _decode_entry(raw: object) -> McpCatalogEntry:
         max_response_bytes=_positive_integer(data["max_response_bytes"], "max_response_bytes"),
         doctor_rules=_unique_string_tuple(data["doctor_rules"], "doctor_rules"),
         requires_executable=_executable(data.get("requires_executable")),
+        opt_in=_boolean(data.get("opt_in", False), "opt_in"),
     )
 
 

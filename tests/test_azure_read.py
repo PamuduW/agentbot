@@ -13,7 +13,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 
@@ -55,13 +55,10 @@ EXPECTED_TOOLS = (
     "azure_advisor_recommendations",
     "azure_resource_health",
     "azure_metrics",
-    "aks_namespaces",
-    "aks_nodes",
-    "aks_pods",
-    "aks_deployments",
-    "aks_events",
 )
+AKS_TOOLS = ("aks_namespaces", "aks_nodes", "aks_pods", "aks_deployments", "aks_events")
 DEVOPS_TOOLS = (
+    "devops_organizations",
     "devops_projects",
     "devops_repositories",
     "devops_file",
@@ -72,8 +69,6 @@ DEVOPS_TOOLS = (
     "devops_pipelines",
     "devops_builds",
     "devops_build_log",
-    "devops_work_items",
-    "devops_wiql",
 )
 
 
@@ -392,23 +387,43 @@ class ContractTests(unittest.TestCase):
         self.assertIsNone(capabilities.prompts)
         self.assertIsNone(capabilities.resources)
 
+    def test_aks_reads_are_their_own_opt_in_entry(self) -> None:
+        tools = AzureReadMcp("azure_aks_read").tools()
+        self.assertEqual(AKS_TOOLS, tuple(tool.name for tool in tools))
+        contract = json.loads((ROOT / "mcp/contracts/azure_aks_read.json").read_text())
+        self.assertEqual(
+            {item["name"]: item["descriptor_fingerprint"] for item in contract["tools"]},
+            {tool.name: descriptor_fingerprint(tool) for tool in tools},
+        )
+        entries = {e.id: e for e in load_mcp_catalog(ROOT / "mcp/catalog.json").entries}
+        entry = entries["azure_aks_read"]
+        self.assertTrue(entry.eligible and entry.opt_in)
+        self.assertFalse(entries["azure_read"].opt_in or entries["azure_devops_read"].opt_in)
+        self.assertEqual(AKS_TOOLS, entry.allowed_tools)
+        self.assertEqual(tuple(descriptor_fingerprint(t) for t in tools), entry.descriptor_fingerprints)
+        self.assertEqual(("agentbot", "mcp", "serve", "--catalog-id", "azure_aks_read"), tuple(entry.entrypoint))
+
 
 class UnlockTests(unittest.TestCase):
     def test_tokens_are_classified_and_must_belong_together(self) -> None:
-        unlock = azure_broker.prepare([make_token(aud=DEVOPS), make_token()], "contoso")
+        unlock = azure_broker.prepare([make_token(aud=DEVOPS), make_token()], ["contoso"])
         self.assertEqual(["arm", "devops"], unlock.summary()["services"])
+        self.assertEqual(["contoso"], unlock.summary()["devops_organizations"])
+        # Without --devops-org the broker lists the organizations itself.
+        self.assertEqual((), azure_broker.prepare([make_token(aud=DEVOPS)]).devops_organizations)
+        named = azure_broker.prepare([make_token(aud=DEVOPS)], ["Contoso", "fabrikam", "contoso"])
+        self.assertEqual(("Contoso", "fabrikam"), named.devops_organizations)
         refused = {
-            "duplicate": ([make_token(), make_token()], None),
-            "tenants": ([make_token(), make_token(aud=AKS, tid="bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")], None),
-            "no organization": ([make_token(aud=DEVOPS)], None),
-            "organization without token": ([make_token()], "contoso"),
-            "bad organization": ([make_token(aud=DEVOPS)], "contoso/../x"),
-            "aks alone": ([make_token(aud=AKS)], None),
-            "none": ([], None),
+            "duplicate": ([make_token(), make_token()], ()),
+            "tenants": ([make_token(), make_token(aud=AKS, tid="bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")], ()),
+            "organization without token": ([make_token()], ["contoso"]),
+            "bad organization": ([make_token(aud=DEVOPS)], ["contoso/../x"]),
+            "aks alone": ([make_token(aud=AKS)], ()),
+            "none": ([], ()),
         }
-        for name, (tokens, organization) in refused.items():
+        for name, (tokens, organizations) in refused.items():
             with self.subTest(name), self.assertRaises(AzureReadError):
-                azure_broker.prepare(tokens, organization)
+                azure_broker.prepare(tokens, organizations)
 
 
 class DevOpsRequestTests(unittest.TestCase):
@@ -430,16 +445,16 @@ class DevOpsRequestTests(unittest.TestCase):
             "devops_builds": ({"project": "Web App", "branch": "main"}, "/Web%20App/_apis/build/builds"),
             "devops_build_log": ({"project": "Web App", "build_id": 9, "log_id": 4, "start_line": 10, "lines": 5},
                                  "/Web%20App/_apis/build/builds/9/logs/4"),
-            "devops_work_items": ({"ids": [1, 2]}, "/_apis/wit/workitems"),
-            "devops_wiql": ({"project": "Web App", "query": "SELECT [System.Id] FROM WorkItems"},
-                            "/Web%20App/_apis/wit/wiql"),
         }
-        self.assertEqual(set(DEVOPS_TOOLS), set(cases))
+        self.assertEqual(set(DEVOPS_TOOLS) - {"devops_organizations"}, set(cases))
         for name, (arguments, path) in cases.items():
             with self.subTest(name):
                 request = self.build(name, **arguments)
-                self.assertEqual(("devops", path), (request.service, request.path))
-                self.assertEqual(name == "devops_wiql", request.method == "POST")
+                self.assertEqual(("devops", path, "GET", None), (request.service, request.path, request.method, request.organization))
+                named = self.build(name, **arguments, organization="Fabrikam")
+                self.assertEqual("Fabrikam", named.organization)
+        listing = self.build("devops_organizations")
+        self.assertTrue(listing.local)
         log = self.build("devops_build_log", project="p", build_id=9, log_id=4, start_line=10, lines=5)
         self.assertIn(("endLine", "14"), log.query)
 
@@ -451,9 +466,11 @@ class DevOpsRequestTests(unittest.TestCase):
             ("devops_file", {"project": "p", "repository": "r", "path": "a.py"}),
             ("devops_commits", {"project": "p", "repository": "r", "branch": "a..b"}),
             ("devops_pull_requests", {"project": "p", "status": "merged"}),
-            ("devops_work_items", {"ids": []}),
-            ("devops_work_items", {"ids": [True]}),
-            ("devops_wiql", {"project": "p", "query": "DELETE FROM WorkItems"}),
+            ("devops_projects", {"organization": "contoso/../x"}),
+            ("devops_projects", {"organization": "app.vssps.visualstudio.com"}),
+            ("devops_organizations", {"organization": "contoso"}),
+            ("devops_wiql", {"project": "p", "query": "SELECT [System.Id] FROM WorkItems"}),
+            ("devops_work_items", {"ids": [1]}),
             ("devops_build_log", {"project": "p", "build_id": 1, "log_id": 1, "lines": 9000}),
         ]
         for name, arguments in refused:
@@ -544,7 +561,7 @@ class MultiServiceBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.context = patch("src.azure_broker.ssl.create_default_context", return_value=ssl.create_default_context())
         self.create_context = self.context.start()
         self.broker = azure_broker.AzureBroker(
-            azure_broker.prepare(list(self.tokens.values()), "contoso"), transport=httpx.MockTransport(handle)
+            azure_broker.prepare(list(self.tokens.values()), ["contoso"]), transport=httpx.MockTransport(handle)
         )
 
     async def asyncTearDown(self) -> None:
@@ -561,9 +578,9 @@ class MultiServiceBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(("GET", "dev.azure.com", "/contoso/Web%20App/_apis/git/repositories"),
                          (sent.method, sent.url.host, sent.url.raw_path.decode().split("?")[0]))
         self.assertEqual(f"Bearer {self.tokens['devops']}", sent.headers["Authorization"])
-        wiql = await self.call("devops_wiql", project="p", query="SELECT [System.Id] FROM WorkItems")
-        self.assertTrue(wiql["ok"], wiql)
-        self.assertEqual(("POST", "/contoso/p/_apis/wit/wiql"), (self.requests[-1].method, self.requests[-1].url.path))
+        named = await self.call("devops_projects", organization="CONTOSO")
+        self.assertTrue(named["ok"], named)
+        self.assertEqual("/contoso/_apis/projects", self.requests[-1].url.path)
         log = await self.call("devops_build_log", project="p", build_id=9, log_id=4)
         self.assertEqual({"text": "line one\n"}, log["result"])
 
@@ -596,7 +613,7 @@ class MultiServiceBrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Azure DevOps is not unlocked", reply["message"])
         status = await self.broker.handle({"op": "status"})
         self.assertEqual(["arm", "aks", "devops"], status["result"]["services"])
-        self.assertEqual("contoso", status["result"]["devops_organization"])
+        self.assertEqual(["contoso"], status["result"]["devops_organizations"])
 
     async def test_the_final_check_refuses_writes_whatever_builds_them(self) -> None:
         url = httpx.URL
@@ -606,12 +623,104 @@ class MultiServiceBrokerTests(unittest.IsolatedAsyncioTestCase):
              "management.azure.com", False),
             ("devops", "POST", url("https://dev.azure.com/contoso/p/_apis/git/repositories"), "dev.azure.com", False),
             ("devops", "GET", url("https://dev.azure.com/other/_apis/projects"), "dev.azure.com", False),
+            ("devops", "POST", url("https://dev.azure.com/contoso/p/_apis/wit/wiql"), "dev.azure.com", False),
+            ("devops", "GET", url("https://dev.azure.com/_apis/projects"), "dev.azure.com", False),
+            ("accounts", "GET", url("https://app.vssps.visualstudio.com/_apis/accounts"),
+             "app.vssps.visualstudio.com", False),
+            ("accounts", "GET", url("https://app.vssps.visualstudio.com/_apis/projects"),
+             "app.vssps.visualstudio.com", True),
+            ("accounts", "POST", url("https://app.vssps.visualstudio.com/_apis/accounts"),
+             "app.vssps.visualstudio.com", True),
             ("aks", "GET", url("https://a.azmk8s.io/api/v1/namespaces/web/secrets"), "a.azmk8s.io", False),
             ("arm", "GET", url("https://evil.example/subscriptions"), "management.azure.com", False),
         ]
         for service, method, address, host, internal in cases:
             with self.subTest(service=service, method=method, url=str(address)), self.assertRaises(azure_broker.BrokerError):
                 self.broker._check(service, method, address, host, internal=internal)
+
+
+class DevOpsOrganizationTests(unittest.IsolatedAsyncioTestCase):
+    MEMBER = "d6245f20-2af8-44f4-9451-8107cb2767db"
+
+    async def asyncSetUp(self) -> None:
+        self.token = make_token(aud=DEVOPS)
+        self.requests: list[httpx.Request] = []
+        self.accounts: object = {
+            "count": 3,
+            "value": [{"accountName": "fabrikam"}, {"accountName": "Contoso"}, {"accountName": "bad/name"}],
+        }
+        self.profile_status = 200
+
+    def broker(self, organizations: tuple[str, ...] = ()) -> azure_broker.AzureBroker:
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            if request.url.path == "/_apis/profile/profiles/me":
+                return httpx.Response(self.profile_status, json={"id": self.MEMBER})
+            if request.url.path == "/_apis/accounts":
+                return httpx.Response(200, json=self.accounts)
+            return httpx.Response(200, json={"value": []})
+
+        return azure_broker.AzureBroker(
+            azure_broker.prepare([self.token], organizations), transport=httpx.MockTransport(handle)
+        )
+
+    async def test_unlock_lists_the_accounts_organizations(self) -> None:
+        broker = self.broker()
+        await broker.load_organizations()
+        profile, accounts = self.requests
+        self.assertEqual(("GET", "app.vssps.visualstudio.com"), (profile.method, profile.url.host))
+        self.assertEqual(f"Bearer {self.token}", profile.headers["Authorization"])
+        self.assertEqual(self.MEMBER, accounts.url.params["memberId"])
+        listing = await broker.handle({"op": "call", "name": "devops_organizations", "arguments": {}})
+        self.assertEqual({"organizations": ["Contoso", "fabrikam"]}, listing["result"])
+        self.assertEqual(2, len(self.requests))
+        status = await broker.handle({"op": "status"})
+        self.assertEqual(["Contoso", "fabrikam"], status["result"]["devops_organizations"])
+        await broker.close()
+
+    async def test_each_call_reads_one_of_those_organizations(self) -> None:
+        broker = self.broker()
+        await broker.load_organizations()
+        call = {"op": "call", "name": "devops_projects"}
+        ambiguous = await broker.handle({**call, "arguments": {}})
+        self.assertEqual("Name the organization: one of Contoso, fabrikam", ambiguous["message"])
+        outside = await broker.handle({**call, "arguments": {"organization": "northwind"}})
+        self.assertIn("northwind is not one of your Azure DevOps organizations", outside["message"])
+        self.assertEqual(2, len(self.requests))
+        reply = await broker.handle({**call, "arguments": {"organization": "contoso"}})
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual(("dev.azure.com", "/Contoso/_apis/projects"), (self.requests[-1].url.host, self.requests[-1].url.path))
+        await broker.close()
+
+    async def test_named_organizations_skip_discovery(self) -> None:
+        broker = self.broker(("contoso",))
+        await broker.load_organizations()
+        self.assertEqual([], self.requests)
+        reply = await broker.handle({"op": "call", "name": "devops_projects", "arguments": {}})
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual("/contoso/_apis/projects", self.requests[-1].url.path)
+        await broker.close()
+
+    async def test_discovery_failures_explain_the_way_out(self) -> None:
+        self.profile_status = 401
+        broker = self.broker()
+        with self.assertRaisesRegex(azure_broker.BrokerError, "Could not list your Azure DevOps organizations.*--devops-org"):
+            await broker.load_organizations()
+        await broker.close()
+        self.profile_status, self.accounts = 200, {"count": 0, "value": []}
+        broker = self.broker()
+        with self.assertRaisesRegex(azure_broker.BrokerError, "belongs to no Azure DevOps organization"):
+            await broker.load_organizations()
+        await broker.close()
+
+    def test_start_reports_a_discovery_failure(self) -> None:
+        process = MagicMock()
+        process.stdout.readline.return_value = b"error Could not list your Azure DevOps organizations\n"
+        with patch("src.azure_broker.subprocess.Popen", return_value=process), patch.object(azure_broker, "lock"):
+            with self.assertRaisesRegex(azure_broker.BrokerError, "^Could not list your Azure DevOps organizations$"):
+                azure_broker.start(azure_broker.prepare([self.token]))
+        sent = json.loads(process.stdin.write.call_args.args[0])
+        self.assertEqual([], sent["devops_organizations"])
 
 
 class DevOpsContractTests(unittest.TestCase):
@@ -694,9 +803,25 @@ class CliTests(unittest.TestCase):
                 )
         self.assertEqual((0, ""), (code, err))
         self.assertIn("Azure Resource Manager, AKS, Azure DevOps (organization contoso)", out)
+        self.assertEqual(("contoso",), start.call_args.args[0].devops_organizations)
         self.assertEqual({"arm", "aks", "devops"}, set(start.call_args.args[0].tokens))
         for token in tokens:
             self.assertNotIn(token, out)
+
+
+    def test_unlock_reports_the_organizations_the_broker_found(self) -> None:
+        tokens = [make_token(), make_token(aud=DEVOPS)]
+        found = {**azure_broker.prepare(tokens).summary(), "devops_organizations": ["contoso", "fabrikam"]}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_RUNTIME_DIR": directory}):
+            with (
+                patch.object(azure_broker, "check_installation"),
+                patch.object(azure_broker, "start") as start,
+                patch.object(azure_broker, "status", return_value=found),
+            ):
+                code, out, err = self.run_cli("azure", "unlock", "--stdin", stdin="\n".join(tokens) + "\n")
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual((), start.call_args.args[0].devops_organizations)
+        self.assertIn("Azure DevOps (organizations contoso, fabrikam)", out)
 
 
 @unittest.skipUnless(Path("/proc/self/status").exists(), "needs Linux /proc")
