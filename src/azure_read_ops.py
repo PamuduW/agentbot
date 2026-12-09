@@ -93,6 +93,10 @@ class ArmRequest:
     service: str = "arm"
     # For aks: the managed cluster's resource ID.
     cluster: str | None = None
+    # For devops: the organization named in the call; None means the only one.
+    organization: str | None = None
+    # Answered by the broker from what it already holds, without a request.
+    local: bool = False
 
 
 @dataclass(frozen=True)
@@ -547,7 +551,6 @@ OPERATIONS_BY_NAME = {operation.name: operation for operation in OPERATIONS}
 
 _POST_PATHS = {
     "arm": re.compile(r"/providers/Microsoft\.ResourceGraph/resources"),
-    "devops": re.compile(r"/[^/]+/_apis/wit/wiql"),
 }
 
 
@@ -572,7 +575,7 @@ def build_request(
     request = operation.build(arguments, now or datetime.now(timezone.utc))
     post_path = _POST_PATHS.get(request.service)
     if request.method == "POST" and (post_path is None or not post_path.fullmatch(request.path)):
-        raise AzureReadError("Only the Resource Graph and WIQL queries may use POST")
+        raise AzureReadError("Only the Resource Graph query may use POST")
     if request.method not in ("GET", "POST"):
         raise AzureReadError("Only reads are allowed")
     return request

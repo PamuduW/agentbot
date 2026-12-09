@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "id": "azure_aks_read",
+  "publisher": "Agentbot",
+  "reviewed_on": "2026-12-09",
+  "sources": [
+    "https://learn.microsoft.com/azure/aks/kubelogin-authentication",
+    "https://learn.microsoft.com/rest/api/aks/managed-clusters/list-cluster-user-credentials",
+    "https://kubernetes.io/docs/reference/kubernetes-api/"
+  ],
+  "runtime": {
+    "origin": "the cluster's own API server (*.azmk8s.io), trusted through its CA only",
+    "token_audience": "6dae42f8-4368-4678-94ff-3960e28e3630",
+    "cluster_lookup": "listClusterUserCredential on https://management.azure.com with the ARM token; only the server address and CA are kept",
+    "credential_holder": "agentbot azure unlock (a non-dumpable broker process started by the user)",
+    "socket": "$XDG_RUNTIME_DIR/agentbot/azure.sock, mode 600, same-user peers only"
+  },
+  "tools": [
+    {
+      "name": "aks_namespaces",
+      "descriptor_fingerprint": "sha256:8a6150947da2b4f44609b2cfa57906b0f2fe2d8decc3d55a7389d978d9227f8d"
+    },
+    {
+      "name": "aks_nodes",
+      "descriptor_fingerprint": "sha256:c43324f120274340ba39f9e6848addf88ca3cf4ad3bdab6294e5ddfbade30604"
+    },
+    {
+      "name": "aks_pods",
+      "descriptor_fingerprint": "sha256:ebd8dc91f4ce546f933d68399256bfb4cfa3188f7e1dda289a911b0c36ad2c1b"
+    },
+    {
+      "name": "aks_deployments",
+      "descriptor_fingerprint": "sha256:c81ac0247ccd9fee300a1da4cc4095fa145a2f3a7bb02511c4cab5b27a79a12e"
+    },
+    {
+      "name": "aks_events",
+      "descriptor_fingerprint": "sha256:fd4c3b4186cb796a2c59dfd32bd1a2cb1d114f3c2788e5d146b6823087806c52"
+    }
+  ],
+  "prohibited": [
+    "any HTTP method other than GET on the cluster",
+    "Kubernetes Secrets, ConfigMaps, exec, attach, logs, port-forward and proxy",
+    "API servers outside *.azmk8s.io",
+    "redirects and returned URLs",
+    "storing a token on disk, in arguments or in the environment"
+  ],
+  "limits": {
+    "timeout_seconds": 60,
+    "max_response_bytes": 4194304,
+    "expiry_margin_seconds": 60
+  },
+  "limitations": [
+    "Off by default: an opt-in catalog entry that install and update never register; select it with agentbot mcp setup --select azure_aks_read and unlock with an AKS token beside the ARM token.",
+    "AKS reads use the AKS-audience token with Kubernetes RBAC; a cluster without Microsoft Entra integration, or a private cluster the laptop cannot reach, fails.",
+    "Kubernetes results drop managedFields and replace container env values and the last-applied-configuration annotation with a marker."
+  ]
+}

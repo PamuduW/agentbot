@@ -69,6 +69,8 @@ class McpCatalogTests(unittest.TestCase):
                 "gitlab_read": True,
                 "atlassian_read": True,
                 "azure_read": True,
+                # Eligible but opt-in: install and update leave it alone.
+                "azure_aks_read": True,
                 "azure_devops_read": True,
                 # Item 6A: admitted and rejected on 2026-10-08. Kept as the
                 # record of that review; ineligible, so the MCP step removes
@@ -77,6 +79,15 @@ class McpCatalogTests(unittest.TestCase):
             },
             eligibility,
         )
+
+    def test_opt_in_defaults_off_and_must_be_a_boolean(self) -> None:
+        self.write_catalog({"version": 1, "entries": [self.valid_entry()]})
+        self.assertFalse(load_mcp_catalog(self.catalog_path).entries[0].opt_in)
+        self.write_catalog({"version": 1, "entries": [self.valid_entry(opt_in=True)]})
+        self.assertTrue(load_mcp_catalog(self.catalog_path).entries[0].opt_in)
+        self.write_catalog({"version": 1, "entries": [self.valid_entry(opt_in="yes")]})
+        with self.assertRaisesRegex(ValueError, "opt_in"):
+            load_mcp_catalog(self.catalog_path)
 
     def test_static_headers_reject_credential_values(self) -> None:
         # One client at a time, the others clean: with all of them carrying the
@@ -196,7 +207,7 @@ class McpCatalogTests(unittest.TestCase):
             if contract.client == "antigravity" and contract.enabled
         }
         self.assertEqual(
-            {"context7", "aws_knowledge", "microsoft_learn", "terraform_registry", "gitlab_read", "atlassian_read", "azure_read", "azure_devops_read", "github"}, enabled
+            {"context7", "aws_knowledge", "microsoft_learn", "terraform_registry", "gitlab_read", "atlassian_read", "azure_read", "azure_aks_read", "azure_devops_read", "github"}, enabled
         )
         github = next(entry for entry in catalog.entries if entry.id == "github")
         bridge = next(c for c in github.clients if c.client == "antigravity")

@@ -151,7 +151,8 @@ class McpService:
     def eligible_groups(self) -> tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]:
         """Eligible entries grouped by the clients each one enables.
 
-        Every eligible entry enables Claude, Codex and Cursor; Antigravity is
+        An opt-in entry is left out: only an explicit `mcp setup --select`
+        registers it. Every eligible entry enables Claude, Codex and Cursor; Antigravity is
         enabled per entry, and only counts once it is installed, so a machine
         without it never gains a ~/.gemini folder from this.
         """
@@ -161,7 +162,7 @@ class McpService:
         include_antigravity = antigravity_present(self.paths)
         groups: dict[tuple[str, ...], list[str]] = {}
         for entry in self.catalog().entries:
-            if not entry.eligible:
+            if not entry.eligible or entry.opt_in:
                 continue
             if entry.requires_executable and resolve_executable(
                 entry.requires_executable, self.environ, home=self.paths.codex_home.parent
@@ -379,22 +380,29 @@ class McpService:
             except TokenError as error:
                 return "config-invalid", str(error)
             return None
-        if catalog_id in {"azure_read", "azure_devops_read"}:
+        if catalog_id in {"azure_read", "azure_aks_read", "azure_devops_read"}:
             from . import azure_broker
 
             summary = azure_broker.status()
-            service = "arm" if catalog_id == "azure_read" else "devops"
-            if summary is None or service not in summary.get("services", ["arm"]):
+            service = {"azure_read": "arm", "azure_aks_read": "aks", "azure_devops_read": "devops"}[catalog_id]
+            if summary is None:
                 return (
                     "auth-reference-missing",
                     "Azure is locked; run `agentbot azure unlock` in your own terminal",
+                )
+            if service not in summary.get("services", ["arm"]):
+                from .azure_read_ops import SERVICE_LABELS
+
+                return (
+                    "auth-reference-missing",
+                    f"Azure is unlocked without the {SERVICE_LABELS[service]} token; unlock again with it",
                 )
             return "ok", "owned configuration matches; Azure is unlocked"
         return None
 
     @staticmethod
     def _item(catalog_id: str, client: str, name: str, status: str, detail: str) -> McpStatusItem:
-        if catalog_id in {"gitlab_read", "atlassian_read", "azure_read", "azure_devops_read"} and status == "auth-reference-missing":
+        if catalog_id in {"gitlab_read", "atlassian_read", "azure_read", "azure_aks_read", "azure_devops_read"} and status == "auth-reference-missing":
             return McpStatusItem(catalog_id, client, name, status, detail, "info")
         severity: Literal["ok", "info", "warning", "error"] = (
             "error"

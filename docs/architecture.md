@@ -62,7 +62,9 @@ src/lifecycle.py  src/mcp_service.py
   `src/mcp_filter.py`, which refuses descriptor drift before exposing its exact
   allowlist; a contract names either a fixed HTTPS origin or a fixed local
   command (Terraform Registry), and a catalog entry's `requires_executable`
-  keeps it out of selection until that binary exists. GitLab uses `src/gitlab_read_mcp.py` over
+  keeps it out of selection until that binary exists. An `opt_in` entry
+  (AKS cluster reads) is eligible but never registered by install or update,
+  only by an explicit `agentbot mcp setup --select`. GitLab uses `src/gitlab_read_mcp.py` over
   `src/gitlab_read_client.py`: the MCP surface maps to typed, bounded REST
   `GET` routes only and contains no generic request or mutation primitive.
   Atlassian Cloud follows the same local facade pattern in

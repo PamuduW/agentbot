@@ -1,14 +1,15 @@
 """The fixed Azure DevOps reads the Azure broker may send.
 
-Paths here are relative to the organization the user named at unlock; the
-broker prefixes it. Every request is a GET, except the WIQL query, a POST that
-only reads.
+Paths here are relative to an organization. Each call may name one; the broker
+checks it against the organizations the account belongs to, found at unlock,
+and prefixes it. Every request is a GET.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -17,7 +18,10 @@ from .azure_read_ops import ArmRequest, AzureOperation, AzureReadError, _schema
 
 DEVOPS_ORIGIN = "https://dev.azure.com"
 DEVOPS_API_VERSION = "7.1"
-WIQL_PATH = re.compile(r"/[^/]+/_apis/wit/wiql")
+# Where the account's organizations are listed (Profiles - Get, Accounts - List).
+ACCOUNTS_ORIGIN = "https://app.vssps.visualstudio.com"
+PROFILE_PATH = "/_apis/profile/profiles/me"
+ACCOUNTS_PATH = "/_apis/accounts"
 
 _ORGANIZATION = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,49}")
 _NAME = re.compile(r"[^/\\?#%\x00-\x1f\"<>|:*]{1,128}")
@@ -184,140 +188,132 @@ def _build_log(arguments: Mapping[str, Any], _now: datetime) -> ArmRequest:
     return _get(base + f"/logs/{log}", ("startLine", str(start)), ("endLine", str(start + lines - 1)))
 
 
-def _work_items(arguments: Mapping[str, Any], _now: datetime) -> ArmRequest:
-    ids = arguments.get("ids")
-    if (
-        not isinstance(ids, list)
-        or not 1 <= len(ids) <= 200
-        or any(isinstance(item, bool) or not isinstance(item, int) or item < 1 for item in ids)
-    ):
-        raise AzureReadError("ids must be a list of 1 to 200 work item numbers")
-    return _get("/_apis/wit/workitems", ("ids", ",".join(str(item) for item in ids)), ("$expand", "relations"))
+def _organizations(_arguments: Mapping[str, Any], _now: datetime) -> ArmRequest:
+    return ArmRequest("GET", "", (), service="devops", local=True)
 
 
-def _wiql(arguments: Mapping[str, Any], _now: datetime) -> ArmRequest:
-    query = arguments.get("query")
-    if not isinstance(query, str) or not 1 <= len(query) <= 8000:
-        raise AzureReadError("query must be a WIQL query of up to 8000 characters")
-    if not query.lstrip().upper().startswith("SELECT"):
-        raise AzureReadError("query must be a WIQL SELECT query")
-    return ArmRequest(
-        "POST",
-        f"/{_name(arguments, 'project')}/_apis/wit/wiql",
-        (("api-version", DEVOPS_API_VERSION), ("$top", _top(arguments, 50, 200))),
-        body={"query": query},
-        service="devops",
-    )
+def _in_organization(build: Callable[[Mapping[str, Any], datetime], ArmRequest]) -> Callable[
+    [Mapping[str, Any], datetime], ArmRequest
+]:
+    def built(arguments: Mapping[str, Any], now: datetime) -> ArmRequest:
+        value = arguments.get("organization")
+        return replace(build(arguments, now), organization=None if value is None else organization(value))
+
+    return built
 
 
 _PROJECT = {"type": "string", "description": "Project name or ID"}
 _REPOSITORY = {"type": "string", "description": "Repository name or ID"}
 _BRANCH_FIELD = {"type": "string", "description": "Branch name; the default branch when omitted"}
 _TOP = {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}
+_ORGANIZATION_FIELD = {
+    "type": "string",
+    "description": "Organization short name, from devops_organizations; optional when there is only one",
+}
+
+
+def _operation(
+    name: str,
+    description: str,
+    properties: dict[str, Any],
+    required: tuple[str, ...],
+    build: Callable[[Mapping[str, Any], datetime], ArmRequest],
+) -> AzureOperation:
+    return AzureOperation(
+        name,
+        description,
+        _schema({"organization": _ORGANIZATION_FIELD, **properties}, *required),
+        _in_organization(build),
+    )
+
 
 DEVOPS_OPERATIONS: tuple[AzureOperation, ...] = (
     AzureOperation(
+        "devops_organizations",
+        "List the Azure DevOps organizations the account belongs to (found at unlock).",
+        _schema({}),
+        _organizations,
+    ),
+    _operation(
         "devops_projects",
-        "List projects in the Azure DevOps organization.",
-        _schema({"top": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}}),
+        "List the projects you can see in an Azure DevOps organization.",
+        {"top": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}},
+        (),
         _projects,
     ),
-    AzureOperation(
+    _operation(
         "devops_repositories",
         "List Git repositories in a project.",
-        _schema({"project": _PROJECT}, "project"),
+        {"project": _PROJECT},
+        ("project",),
         _repositories,
     ),
-    AzureOperation(
+    _operation(
         "devops_file",
         "Read one file from a repository, at a branch.",
-        _schema(
-            {"project": _PROJECT, "repository": _REPOSITORY,
-             "path": {"type": "string", "description": "File path, starting /"}, "branch": _BRANCH_FIELD},
-            "project", "repository", "path",
-        ),
+        {"project": _PROJECT, "repository": _REPOSITORY,
+         "path": {"type": "string", "description": "File path, starting /"}, "branch": _BRANCH_FIELD},
+        ("project", "repository", "path"),
         _file,
     ),
-    AzureOperation(
+    _operation(
         "devops_tree",
         "List a repository folder, one level or recursively.",
-        _schema(
-            {"project": _PROJECT, "repository": _REPOSITORY,
-             "path": {"type": "string", "default": "/"}, "branch": _BRANCH_FIELD,
-             "recursive": {"type": "boolean", "default": False}},
-            "project", "repository",
-        ),
+        {"project": _PROJECT, "repository": _REPOSITORY,
+         "path": {"type": "string", "default": "/"}, "branch": _BRANCH_FIELD,
+         "recursive": {"type": "boolean", "default": False}},
+        ("project", "repository"),
         _tree,
     ),
-    AzureOperation(
+    _operation(
         "devops_commits",
         "List recent commits in a repository, optionally on one branch.",
-        _schema({"project": _PROJECT, "repository": _REPOSITORY, "branch": _BRANCH_FIELD, "top": _TOP},
-                "project", "repository"),
+        {"project": _PROJECT, "repository": _REPOSITORY, "branch": _BRANCH_FIELD, "top": _TOP},
+        ("project", "repository"),
         _commits,
     ),
-    AzureOperation(
+    _operation(
         "devops_pull_requests",
         "List pull requests in a project or one repository.",
-        _schema(
-            {"project": _PROJECT, "repository": _REPOSITORY,
-             "status": {"type": "string", "enum": list(_STATUSES), "default": "active"}, "top": _TOP},
-            "project",
-        ),
+        {"project": _PROJECT, "repository": _REPOSITORY,
+         "status": {"type": "string", "enum": list(_STATUSES), "default": "active"}, "top": _TOP},
+        ("project",),
         _pull_requests,
     ),
-    AzureOperation(
+    _operation(
         "devops_pull_request",
         "Read one pull request, or its comment threads.",
-        _schema(
-            {"project": _PROJECT, "repository": _REPOSITORY,
-             "pull_request_id": {"type": "integer", "minimum": 1},
-             "threads": {"type": "boolean", "default": False}},
-            "project", "repository", "pull_request_id",
-        ),
+        {"project": _PROJECT, "repository": _REPOSITORY,
+         "pull_request_id": {"type": "integer", "minimum": 1},
+         "threads": {"type": "boolean", "default": False}},
+        ("project", "repository", "pull_request_id"),
         _pull_request,
     ),
-    AzureOperation(
+    _operation(
         "devops_pipelines",
         "List pipelines in a project, or one pipeline's runs.",
-        _schema({"project": _PROJECT, "pipeline_id": {"type": "integer", "minimum": 1},
-                 "top": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}}, "project"),
+        {"project": _PROJECT, "pipeline_id": {"type": "integer", "minimum": 1},
+         "top": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}},
+        ("project",),
         _pipelines,
     ),
-    AzureOperation(
+    _operation(
         "devops_builds",
         "List builds in a project, filtered by definition, branch or status.",
-        _schema(
-            {"project": _PROJECT, "definition_id": {"type": "integer", "minimum": 1},
-             "branch": _BRANCH_FIELD,
-             "status": {"type": "string", "enum": list(_BUILD_STATUSES), "default": "all"}, "top": _TOP},
-            "project",
-        ),
+        {"project": _PROJECT, "definition_id": {"type": "integer", "minimum": 1},
+         "branch": _BRANCH_FIELD,
+         "status": {"type": "string", "enum": list(_BUILD_STATUSES), "default": "all"}, "top": _TOP},
+        ("project",),
         _builds,
     ),
-    AzureOperation(
+    _operation(
         "devops_build_log",
         "Read a build's timeline (steps, results and log IDs), or lines of one log.",
-        _schema(
-            {"project": _PROJECT, "build_id": {"type": "integer", "minimum": 1},
-             "log_id": {"type": "integer", "minimum": 1},
-             "start_line": {"type": "integer", "minimum": 1, "default": 1},
-             "lines": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 500}},
-            "project", "build_id",
-        ),
+        {"project": _PROJECT, "build_id": {"type": "integer", "minimum": 1},
+         "log_id": {"type": "integer", "minimum": 1},
+         "start_line": {"type": "integer", "minimum": 1, "default": 1},
+         "lines": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 500}},
+        ("project", "build_id"),
         _build_log,
-    ),
-    AzureOperation(
-        "devops_work_items",
-        "Read work items by ID, with their fields and links.",
-        _schema({"ids": {"type": "array", "items": {"type": "integer", "minimum": 1},
-                         "minItems": 1, "maxItems": 200}}, "ids"),
-        _work_items,
-    ),
-    AzureOperation(
-        "devops_wiql",
-        "Find work items with a WIQL SELECT query; returns IDs to read with devops_work_items.",
-        _schema({"project": _PROJECT, "query": {"type": "string"}, "top": _TOP}, "project", "query"),
-        _wiql,
     ),
 )

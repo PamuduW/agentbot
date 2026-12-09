@@ -269,11 +269,14 @@ class McpInstallComponentTests(unittest.TestCase):
         catalog = self.service.catalog()
         eligible = {entry.id for entry in catalog.entries if entry.eligible}
         ineligible = {entry.id for entry in catalog.entries if not entry.eligible}
-        # An entry whose executable is not installed is held back.
+        # An entry whose executable is not installed is held back, and an
+        # opt-in entry waits for an explicit `mcp setup --select`.
         needs_binary = {entry.id for entry in catalog.entries if entry.requires_executable}
+        opt_in = {entry.id for entry in catalog.entries if entry.opt_in}
 
         self.assertEqual({"terraform_registry"}, needs_binary)
-        self.assertEqual(eligible - needs_binary, set(selection))
+        self.assertEqual({"azure_aks_read"}, opt_in)
+        self.assertEqual(eligible - needs_binary - opt_in, set(selection))
         self.assertEqual(("claude", "codex", "cursor"), targets)
         # The admission gate still holds even though the shipped catalog now
         # admits every entry: an ineligible one is unreachable through the
@@ -290,6 +293,29 @@ class McpInstallComponentTests(unittest.TestCase):
         binary.write_text("#!/bin/sh\n", encoding="utf-8")
         binary.chmod(0o755)
         self.assertIn("terraform_registry", _eligible_selection(service)[0])
+
+    def test_azure_status_names_the_token_an_entry_still_needs(self) -> None:
+        from src import azure_broker
+
+        with patch.object(azure_broker, "status", return_value=None):
+            self.assertIn("Azure is locked", self.service._local_credential("azure_aks_read")[1])
+        unlocked = {"services": ["arm", "devops"], "devops_organizations": ["contoso"]}
+        with patch.object(azure_broker, "status", return_value=unlocked):
+            self.assertEqual("ok", self.service._local_credential("azure_devops_read")[0])
+            state, detail = self.service._local_credential("azure_aks_read")
+        self.assertEqual("auth-reference-missing", state)
+        self.assertIn("without the AKS token", detail)
+
+    def test_an_opt_in_entry_is_registered_only_when_selected(self) -> None:
+        outcome = self.service.install_eligible(apply=True)
+        self.assertNotIn("azure_aks_read", {catalog_id for catalog_id, _ in outcome.admitted})
+        self.service.setup(("azure_aks_read",), ("claude",), confirmed=True)
+        registered = {record.catalog_id for record in self.service.state_store.load().managed}
+        self.assertIn("azure_aks_read", registered)
+        # A later install or update keeps the selection and adds nothing.
+        again = self.service.install_eligible(apply=True)
+        self.assertNotIn("azure_aks_read", {catalog_id for catalog_id, _ in again.admitted})
+        self.assertIn("azure_aks_read", {record.catalog_id for record in self.service.state_store.load().managed})
 
     def test_installed_antigravity_gets_every_entry_it_can_reach(self) -> None:
         agy = self.root / ".local" / "bin" / "agy"

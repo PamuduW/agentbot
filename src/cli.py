@@ -1433,7 +1433,12 @@ def _add_azure_parser(subparsers: argparse._SubParsersAction) -> None:
     unlock.add_argument(
         "--stdin", action="store_true", help="Read the tokens from standard input, separated by whitespace"
     )
-    unlock.add_argument("--devops-org", help="Azure DevOps organization, with an Azure DevOps token")
+    unlock.add_argument(
+        "--devops-org",
+        action="append",
+        default=[],
+        help="Only this Azure DevOps organization (repeatable); by default every one the account belongs to",
+    )
     azure_sub.add_parser("lock", help="Stop the broker and forget the token")
     azure_sub.add_parser("status", help="Show whether Azure is unlocked, and until when")
 
@@ -1445,9 +1450,10 @@ def _describe_unlock(summary: dict[str, Any]) -> str:
 
     until = datetime.fromtimestamp(int(summary["expires_at"])).strftime("%H:%M")
     services = ", ".join(SERVICE_LABELS[name] for name in summary.get("services", ["arm"]))
-    organization = summary.get("devops_organization")
-    if organization:
-        services += f" (organization {organization})"
+    organizations = summary.get("devops_organizations") or []
+    if organizations:
+        label = "organization" if len(organizations) == 1 else "organizations"
+        services += f" ({label} {', '.join(organizations)})"
     return f"until {until}: {services}; tenant {summary['tenant_id']}, {summary['account']}"
 
 
@@ -1489,7 +1495,8 @@ def _handle_azure(context: CommandContext) -> int:
         return 1
     finally:
         tokens.clear()
-    print(f"  Azure unlocked {_describe_unlock(unlock.summary())}.")
+    # The broker's own summary names the organizations it found.
+    print(f"  Azure unlocked {_describe_unlock(azure_broker.status() or unlock.summary())}.")
     print("  Sign out of the Azure CLI now: az logout")
     return 0
 
@@ -1497,7 +1504,7 @@ def _handle_azure(context: CommandContext) -> int:
 def _handle_mcp(context: CommandContext) -> int:
     command = context.args.mcp_command
     if command == "serve":
-        if context.args.catalog_id in {"azure_read", "azure_devops_read"}:
+        if context.args.catalog_id in {"azure_read", "azure_aks_read", "azure_devops_read"}:
             from .azure_read_mcp import main as run_azure
 
             return run_azure(["--group", context.args.catalog_id])

@@ -70,6 +70,9 @@ class McpCatalogEntry:
     # A local upstream's executable (Dotfiles installs it). Without it the
     # entry is not registered, so no client starts a server that cannot run.
     requires_executable: str | None = None
+    # Install and update leave an opt-in entry alone: it is registered only
+    # when someone selects it with `agentbot mcp setup --select`.
+    opt_in: bool = False
 
 
 @dataclass(frozen=True)

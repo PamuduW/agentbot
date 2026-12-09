@@ -18,7 +18,7 @@ manifest is `skills.sources.yaml`, and private workspace state lives under
 | [Cursor statusline](cursor-statusline.md) | The managed Cursor CLI statusline |
 | [Agent CLI configuration](cli-config.md) | Declared Claude, Codex, Cursor, and Antigravity config keys |
 | [Atlassian read MCP](atlassian-read.md) | Scoped Jira and Confluence tokens, fixed read tools, and setup |
-| [Azure read MCP](azure-read.md) | The token broker; fixed Azure, AKS and Azure DevOps reads; the remaining risk |
+| [Azure read MCP](azure-read.md) | The token broker; fixed Azure and Azure DevOps reads, AKS cluster reads (off by default); the remaining risk |
 | [Setup review](setup-review.md) | The recurring agent-run review, filed in Dotfiles' `reviews/` |
 | [Validation](validation.md) | Complete and focused validation commands |
 
