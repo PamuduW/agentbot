@@ -2,7 +2,7 @@
   "version": 1,
   "id": "microsoft_learn",
   "publisher": "Microsoft",
-  "reviewed_on": "2026-12-08",
+  "reviewed_on": "2026-12-09",
   "sources": [
     "https://learn.microsoft.com/en-us/training/support/mcp"
   ],
@@ -12,11 +12,11 @@
     "tools": [
       {
         "name": "microsoft_docs_search",
-        "descriptor_fingerprint": "sha256:c51097b359ca6a9b39062c180113fca83e5ac40f33014b9ddb37f267d59fe172"
+        "descriptor_fingerprint": "sha256:98ca5c4bf8833235b450687c46a02792767b60917a65a23c8ea5027bf859b6f9"
       },
       {
         "name": "microsoft_code_sample_search",
-        "descriptor_fingerprint": "sha256:d4886260c3c25d496ebafbe145d113829dff6fbec40025560b188432238a4880"
+        "descriptor_fingerprint": "sha256:f281844daba8f98c6a8041e5723235646188f205c79ac74793b8182b06741274"
       },
       {
         "name": "microsoft_docs_fetch",
