@@ -837,6 +837,8 @@ Startup and `agentbot mcp status` use the same credential lookup. A non-empty
 `GITLAB_MCP_READ_TOKEN` overrides the saved token; an unset or empty variable
 uses the saved file, so a fresh session needs no manual export. An invalid
 explicit value or an unsafe saved file is refused without showing its contents.
+Without a usable token the server still starts and lists its tools; each call
+fails with that sanitized error until a token is saved, with no client restart.
 The file must have mode `0600` and its directory mode `0700`. Status checks
 credential configuration locally; they do not verify access with GitLab.
 Claude, Cursor and Antigravity inherit optional environment overrides. Codex
@@ -910,6 +912,26 @@ value, token-bearing URL, command argument, or MCP `.env` file. `off` removes
 only unchanged Agentbot-owned entries and does not revoke client-owned OAuth or
 delete environment variables.
 
+### Terraform Registry
+
+`terraform_registry` runs HashiCorp's `terraform-mcp-server` behind the same
+filter, as a local process instead of an HTTPS origin. Its contract fixes the
+command, `terraform-mcp-server stdio --toolsets=registry --log-level=fatal`,
+and pins nine public registry tools: provider, module and policy search,
+details and latest versions. The Terraform Cloud and workspace toolsets are
+never started, and no Terraform token is configured. The filter starts the
+server with only `PATH`, locale, TLS and proxy variables and an empty private
+`HOME` that it removes on close.
+
+Agentbot does not install the binary. The entry is offered only once
+`terraform-mcp-server` is on `PATH` or in `~/.local/bin`; Dotfiles' optional
+`terraform_mcp` component installs it after verifying HashiCorp's release
+signature. Then select it like the overlays above:
+
+```bash
+agentbot mcp setup --select terraform_registry --targets claude codex cursor --yes
+```
+
 ### GitHub admission status
 
 The official GitHub remote is present as an ineligible candidate. Its frozen
@@ -980,6 +1002,29 @@ URLs. Save the tokens, email and Cloud ID through **5. Token Config → Atlassia
 the MCP loads the private saved settings automatically.
 See [setup, read scopes and validation](docs/atlassian-read.md).
 Live site and native-client acceptance remain pending.
+
+### Azure read MCP
+
+`azure_read` exposes fixed Azure Resource Manager reads (resources, Resource
+Graph, activity log, role assignments, Advisor, health and metrics) and, with
+an AKS token, pod, node, deployment and event reads; `azure_devops_read`
+reads Azure DevOps repositories, pull requests, pipelines, builds and work
+items. Neither can change anything. The tokens live only in a broker you start
+from your own terminal, which agents cannot read:
+
+```bash
+az login
+az account get-access-token --resource https://management.azure.com/ --query accessToken -o tsv \
+  | agentbot azure unlock --stdin
+az logout
+agentbot azure status
+agentbot azure lock
+```
+
+For AKS and Azure DevOps, pipe in their tokens too and add `--devops-org`.
+Until you unlock, every call reports that Azure is locked. See
+[how it works, its limits and the remaining risk](docs/azure-read.md).
+Work-laptop live acceptance is pending.
 
 ## Skills
 

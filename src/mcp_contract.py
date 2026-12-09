@@ -12,31 +12,48 @@ from mcp.types import Tool
 
 _ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 _FINGERPRINT_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_EXECUTABLE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
+_ARGUMENT_PATTERN = re.compile(r"^[A-Za-z0-9=,._:-]+$")
 
 
 @dataclass(frozen=True)
 class McpFilterContract:
     catalog_id: str
-    origin: str
+    origin: str | None
     allowed_tools: tuple[str, ...]
     descriptor_fingerprints: dict[str, str]
     timeout_seconds: float
     max_response_bytes: int
+    # A local upstream instead of an origin: an executable found on PATH or in
+    # ~/.local/bin, and fixed arguments. No shell, no environment of its own.
+    command: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.catalog_id, str) or not _ID_PATTERN.fullmatch(self.catalog_id):
             raise ValueError("filter catalog_id must use lower snake case")
-        if not isinstance(self.origin, str):
-            raise ValueError("filter origin must be a fixed https URL")
-        parsed = urlparse(self.origin)
-        if (
-            parsed.scheme != "https"
-            or not parsed.netloc
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.fragment
-        ):
-            raise ValueError("filter origin must be a fixed https URL")
+        if (self.origin is None) == (self.command is None):
+            raise ValueError("filter must name exactly one of origin and command")
+        if self.command is not None:
+            if (
+                not isinstance(self.command, tuple)
+                or not self.command
+                or not all(isinstance(part, str) for part in self.command)
+                or not _EXECUTABLE_PATTERN.fullmatch(self.command[0])
+                or not all(_ARGUMENT_PATTERN.fullmatch(part) for part in self.command[1:])
+            ):
+                raise ValueError("filter command must be a bare executable name and fixed arguments")
+        else:
+            if not isinstance(self.origin, str):
+                raise ValueError("filter origin must be a fixed https URL")
+            parsed = urlparse(self.origin)
+            if (
+                parsed.scheme != "https"
+                or not parsed.netloc
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.fragment
+            ):
+                raise ValueError("filter origin must be a fixed https URL")
         if not self.allowed_tools or any(
             not isinstance(name, str) or not name for name in self.allowed_tools
         ):
@@ -119,15 +136,19 @@ def load_filter_contract(path: Path, expected_id: str) -> McpFilterContract:
     if not isinstance(outer, dict) or "filter" not in outer:
         raise ValueError("MCP filter contract must contain filter")
     raw = outer["filter"]
-    required = {
-        "catalog_id",
-        "origin",
-        "tools",
-        "timeout_seconds",
-        "max_response_bytes",
-    }
-    if not isinstance(raw, dict) or set(raw) != required:
+    required = {"catalog_id", "tools", "timeout_seconds", "max_response_bytes"}
+    if (
+        not isinstance(raw, dict)
+        or not required <= set(raw)
+        or len(set(raw) - required) != 1
+        or not set(raw) - required <= {"origin", "command"}
+    ):
         raise ValueError("MCP filter contract has invalid keys")
+    command = raw.get("command")
+    if command is not None and (
+        not isinstance(command, list) or not all(isinstance(part, str) for part in command)
+    ):
+        raise ValueError("MCP filter command must be an array of strings")
     if raw["catalog_id"] != expected_id:
         raise ValueError("MCP filter contract identity does not match its catalog ID")
     tool_values = raw["tools"]
@@ -150,7 +171,8 @@ def load_filter_contract(path: Path, expected_id: str) -> McpFilterContract:
     try:
         return McpFilterContract(
             catalog_id=expected_id,
-            origin=raw["origin"],
+            origin=raw.get("origin"),
+            command=None if command is None else tuple(command),
             allowed_tools=tuple(names),
             descriptor_fingerprints=fingerprints,
             timeout_seconds=raw["timeout_seconds"],

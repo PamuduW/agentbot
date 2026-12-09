@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Callable
+import os
+import shutil
+import tempfile
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from mcp.client.stdio import StdioServerParameters
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
@@ -151,13 +155,16 @@ class SdkRemoteUpstream:
     def __init__(
         self, contract: McpFilterContract, *, headers: dict[str, str] | None = None
     ) -> None:
+        if contract.origin is None:
+            raise ValueError("a remote upstream needs a contract origin")
+        origin = contract.origin
         # Headers carry a credential for an upstream that needs one (the GitHub
         # bridge). The HTTP client is ours to close; the transport only uses it.
         self._http_client = create_mcp_http_client(headers=headers) if headers else None
         server = (
-            streamable_http_client(contract.origin, http_client=self._http_client)
+            streamable_http_client(origin, http_client=self._http_client)
             if self._http_client is not None
-            else contract.origin
+            else origin
         )
         self.client = Client(server, read_timeout_seconds=contract.timeout_seconds)
         self._entered = False
@@ -184,6 +191,64 @@ class SdkRemoteUpstream:
         if self._http_client is not None:
             await self._http_client.aclose()
             self._http_client = None
+
+
+_PASSED_ENVIRONMENT = ("PATH", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR",
+                       "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
+
+
+def resolve_executable(
+    name: str, environ: Mapping[str, str] | None = None, *, home: Path | None = None
+) -> str | None:
+    """A local upstream's executable: on PATH, or where Dotfiles installs tools."""
+    environ = os.environ if environ is None else environ
+    local_bin = (home or Path(environ.get("HOME", "~")).expanduser()) / ".local" / "bin"
+    search = os.pathsep.join(part for part in (environ.get("PATH", ""), str(local_bin)) if part)
+    return shutil.which(name, path=search)
+
+
+class SdkStdioUpstream:
+    """A local MCP server started with fixed arguments and a bare environment.
+
+    It gets an empty, private HOME, so it reads no credential or configuration
+    of the user's (a Terraform Cloud token, for one), and only the variables
+    needed to reach the network.
+    """
+
+    def __init__(self, contract: McpFilterContract, *, environ: Mapping[str, str] | None = None) -> None:
+        if contract.command is None:
+            raise ValueError("a stdio upstream needs a contract command")
+        environ = os.environ if environ is None else environ
+        executable = resolve_executable(contract.command[0], environ)
+        if executable is None:
+            raise MCPError(-32000, f"{contract.command[0]} is not installed; Dotfiles installs it")
+        self._home = tempfile.mkdtemp(prefix="agentbot-mcp-")
+        environment = {name: environ[name] for name in _PASSED_ENVIRONMENT if name in environ}
+        environment["HOME"] = self._home
+        self.client = Client(
+            StdioServerParameters(command=executable, args=list(contract.command[1:]), env=environment),
+            read_timeout_seconds=contract.timeout_seconds,
+        )
+        self._entered = False
+
+    async def initialize(self) -> None:
+        if not self._entered:
+            await self.client.__aenter__()
+            self._entered = True
+
+    async def list_tools(self, cursor: str | None = None) -> ListToolsResult:
+        return await self.client.list_tools(cursor=cursor, cache_mode="bypass")
+
+    async def call_tool(self, name: str, arguments: dict[str, object]) -> CallToolResult:
+        return await self.client.call_tool(
+            name, dict(arguments), read_timeout_seconds=self.client.read_timeout_seconds
+        )
+
+    async def close(self) -> None:
+        if self._entered:
+            self._entered = False
+            await self.client.__aexit__(None, None, None)
+        shutil.rmtree(self._home, ignore_errors=True)
 
 
 def build_stdio_server(filtered: FilteredMcpServer) -> Server[None]:
@@ -226,7 +291,10 @@ def main(argv: list[str] | None = None, *, root: Path | None = None) -> int:
         paths.root / "mcp" / "contracts" / f"{args.catalog_id}.json",
         args.catalog_id,
     )
-    asyncio.run(run_stdio_filter(FilteredMcpServer(contract, SdkRemoteUpstream(contract))))
+    upstream: McpUpstream = (
+        SdkRemoteUpstream(contract) if contract.command is None else SdkStdioUpstream(contract)
+    )
+    asyncio.run(run_stdio_filter(FilteredMcpServer(contract, upstream)))
     return 0
 
 

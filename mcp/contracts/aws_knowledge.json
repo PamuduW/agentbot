@@ -2,7 +2,7 @@
   "version": 1,
   "id": "aws_knowledge",
   "publisher": "Amazon Web Services",
-  "reviewed_on": "2026-12-07",
+  "reviewed_on": "2026-12-08",
   "sources": [
     "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server"
   ],

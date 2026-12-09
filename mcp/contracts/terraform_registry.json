@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "id": "terraform_registry",
+  "publisher": "HashiCorp",
+  "reviewed_on": "2026-12-09",
+  "sources": [
+    "https://github.com/hashicorp/terraform-mcp-server",
+    "https://developer.hashicorp.com/terraform/mcp-server",
+    "https://releases.hashicorp.com/terraform-mcp-server/1.4.1/"
+  ],
+  "filter": {
+    "catalog_id": "terraform_registry",
+    "command": [
+      "terraform-mcp-server",
+      "stdio",
+      "--toolsets=registry",
+      "--log-level=fatal"
+    ],
+    "tools": [
+      {
+        "name": "get_latest_module_version",
+        "descriptor_fingerprint": "sha256:d6465afe86e123598890d3176cbcf558a8fc2af97138d66bda0acd8784403b34"
+      },
+      {
+        "name": "get_latest_provider_version",
+        "descriptor_fingerprint": "sha256:00a0afcacabda67fae5fed2b90c230935c1b3fd84ad83ed5730e9c648be6c482"
+      },
+      {
+        "name": "get_module_details",
+        "descriptor_fingerprint": "sha256:1547eb8ed54de83e3566964f1368edd3a86f1d94109b56f6ee78d81439bf6532"
+      },
+      {
+        "name": "get_policy_details",
+        "descriptor_fingerprint": "sha256:45997c7a203a7437064df3fc142c8fc45427dcf3ba766bcd070e1f6a51b05142"
+      },
+      {
+        "name": "get_provider_capabilities",
+        "descriptor_fingerprint": "sha256:e00fbbfd8e8bf7c53da5eb1b945a026502f4169f25cadb5f40753cdebd886920"
+      },
+      {
+        "name": "get_provider_details",
+        "descriptor_fingerprint": "sha256:6df5cc5f045014114c5555a7fe84a894d61ca5320302c107b7a919c1b7679d0f"
+      },
+      {
+        "name": "search_modules",
+        "descriptor_fingerprint": "sha256:219734281d8530463db1069b6685199b2afabe6c92758a4d088f1988b8ed93a0"
+      },
+      {
+        "name": "search_policies",
+        "descriptor_fingerprint": "sha256:33c645bfcd63f4622c234024c010b0d556052b6cff4d3563b548d37a20cb9721"
+      },
+      {
+        "name": "search_provider_docs",
+        "descriptor_fingerprint": "sha256:4e6fdad276d8abea56806f89d24df379961b33633da7e6c7b9d2dc319cde8ee8"
+      }
+    ],
+    "timeout_seconds": 60,
+    "max_response_bytes": 4194304
+  },
+  "limitations": [
+    "Pinned against terraform-mcp-server 1.4.1; a release that changes a tool descriptor fails closed until it is re-reviewed.",
+    "Only the public registry toolset runs: no Terraform Cloud or Enterprise token, workspace or run tools. The server gets an empty private HOME, so it cannot read ~/.terraform.d credentials.",
+    "Provider, module and policy documentation from the public registry is untrusted input."
+  ]
+}

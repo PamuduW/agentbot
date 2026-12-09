@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -295,14 +296,37 @@ class AtlassianReadTests(unittest.IsolatedAsyncioTestCase):
                 AtlassianReadClient(*config)
             self.assertNotIn(JIRA_TOKEN, str(caught.exception))
 
-    def test_main_missing_configuration_returns_failure_without_traceback(self) -> None:
+    def test_main_without_configuration_starts_and_fails_each_call(self) -> None:
+        from unittest.mock import AsyncMock
+
+        from src import atlassian_token
+
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.dict("os.environ", {}, clear=True),
             patch("sys.stderr") as stderr,
+            patch("src.atlassian_read_mcp.run_atlassian_stdio", new_callable=AsyncMock) as run,
         ):
-            self.assertEqual(1, main([], config_home=Path(directory) / "config"))
-            self.assertTrue(stderr.write.called)
+            config_home = Path(directory) / "config"
+            self.assertEqual(0, main([], config_home=config_home))
+            facade = run.call_args.args[0]
+            self.assertEqual(set(CASES), {tool.name for tool in facade.tools()})
+            with self.assertRaises(MCPError) as caught:
+                asyncio.run(facade.call_tool("jira_projects", {}))
+            self.assertEqual(-32000, caught.exception.code)
+            self.assertIn("Token Config", str(caught.exception))
+            self.assertFalse(stderr.write.called)
+
+            atlassian_token.write(
+                config_home,
+                {
+                    "ATLASSIAN_MCP_CLOUD_ID": CLOUD_ID,
+                    "ATLASSIAN_MCP_EMAIL": EMAIL,
+                    "JIRA_MCP_READ_TOKEN": JIRA_TOKEN,
+                    "CONFLUENCE_MCP_READ_TOKEN": CONFLUENCE_TOKEN,
+                },
+            )
+            self.assertEqual(CLOUD_ID, facade.client.cloud_id)
 
     def test_agentbot_cli_dispatches_to_local_atlassian_server(self) -> None:
         import argparse

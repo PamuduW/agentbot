@@ -169,9 +169,11 @@ four optional variables and `XDG_CONFIG_HOME` by name.
 `agentbot mcp status` checks owned configuration and resolves the saved settings
 plus environment overrides. Unsafe or incomplete settings are reported as an
 authentication configuration error. Its
-`--live` flag does not perform Cloud API or token-scope validation. Missing or
-invalid configuration causes the server to exit with a sanitized error on
-stderr.
+`--live` flag does not perform Cloud API or token-scope validation. With
+missing or invalid configuration the server still starts and lists its tools;
+each call then fails with a sanitized "configure Atlassian in Token Config"
+error. Settings are loaded on the first successful call, so saving them needs
+no client restart.
 
 ## Tool behavior
 

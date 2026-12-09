@@ -60,7 +60,9 @@ src/lifecycle.py  src/mcp_service.py
   Missing credential references are setup warnings; invalid saved credentials
   remain errors. Admitted remote knowledge overlays run through
   `src/mcp_filter.py`, which refuses descriptor drift before exposing its exact
-  allowlist. GitLab uses `src/gitlab_read_mcp.py` over
+  allowlist; a contract names either a fixed HTTPS origin or a fixed local
+  command (Terraform Registry), and a catalog entry's `requires_executable`
+  keeps it out of selection until that binary exists. GitLab uses `src/gitlab_read_mcp.py` over
   `src/gitlab_read_client.py`: the MCP surface maps to typed, bounded REST
   `GET` routes only and contains no generic request or mutation primitive.
   Atlassian Cloud follows the same local facade pattern in

@@ -125,31 +125,9 @@ class McpService:
                     else:
                         status = "ok"
                         detail = "owned configuration matches"
-                    if entry.id == "gitlab_read":
-                        from . import gitlab_token
-
-                        try:
-                            gitlab_token.resolve(self.paths.config_home, self.environ)
-                        except gitlab_token.MissingConfigurationError as error:
-                            status = "auth-reference-missing"
-                            detail = str(error)
-                        except gitlab_token.TokenError as error:
-                            status = "config-invalid"
-                            detail = str(error)
-                        else:
-                            status = "ok"
-                            detail = "owned configuration matches; GitLab credential available"
-                    if entry.id == "atlassian_read":
-                        from .atlassian_token import MissingConfigurationError, TokenError, resolve
-
-                        try:
-                            resolve(self.paths.config_home, self.environ)
-                        except MissingConfigurationError as error:
-                            status = "auth-reference-missing"
-                            detail = str(error)
-                        except TokenError as error:
-                            status = "config-invalid"
-                            detail = str(error)
+                    local = self._local_credential(entry.id)
+                    if local is not None:
+                        status, detail = local
                 items.append(self._item(entry.id, client, entry.name, status, detail))
 
         for record in state.managed:
@@ -178,11 +156,16 @@ class McpService:
         without it never gains a ~/.gemini folder from this.
         """
         from .antigravity import antigravity_present
+        from .mcp_filter import resolve_executable
 
         include_antigravity = antigravity_present(self.paths)
         groups: dict[tuple[str, ...], list[str]] = {}
         for entry in self.catalog().entries:
             if not entry.eligible:
+                continue
+            if entry.requires_executable and resolve_executable(
+                entry.requires_executable, self.environ, home=self.paths.codex_home.parent
+            ) is None:
                 continue
             clients = tuple(
                 sorted(
@@ -374,9 +357,44 @@ class McpService:
         if not confirmed:
             raise ValueError("MCP mutation requires explicit confirmation with --yes")
 
+    def _local_credential(self, catalog_id: str) -> tuple[str, str] | None:
+        """Status for servers whose credential Agentbot holds, or None to keep the default."""
+        if catalog_id == "gitlab_read":
+            from . import gitlab_token
+
+            try:
+                gitlab_token.resolve(self.paths.config_home, self.environ)
+            except gitlab_token.MissingConfigurationError as error:
+                return "auth-reference-missing", str(error)
+            except gitlab_token.TokenError as error:
+                return "config-invalid", str(error)
+            return "ok", "owned configuration matches; GitLab credential available"
+        if catalog_id == "atlassian_read":
+            from .atlassian_token import MissingConfigurationError, TokenError, resolve
+
+            try:
+                resolve(self.paths.config_home, self.environ)
+            except MissingConfigurationError as error:
+                return "auth-reference-missing", str(error)
+            except TokenError as error:
+                return "config-invalid", str(error)
+            return None
+        if catalog_id in {"azure_read", "azure_devops_read"}:
+            from . import azure_broker
+
+            summary = azure_broker.status()
+            service = "arm" if catalog_id == "azure_read" else "devops"
+            if summary is None or service not in summary.get("services", ["arm"]):
+                return (
+                    "auth-reference-missing",
+                    "Azure is locked; run `agentbot azure unlock` in your own terminal",
+                )
+            return "ok", "owned configuration matches; Azure is unlocked"
+        return None
+
     @staticmethod
     def _item(catalog_id: str, client: str, name: str, status: str, detail: str) -> McpStatusItem:
-        if catalog_id in {"gitlab_read", "atlassian_read"} and status == "auth-reference-missing":
+        if catalog_id in {"gitlab_read", "atlassian_read", "azure_read", "azure_devops_read"} and status == "auth-reference-missing":
             return McpStatusItem(catalog_id, client, name, status, detail, "info")
         severity: Literal["ok", "info", "warning", "error"] = (
             "error"

@@ -256,3 +256,75 @@ class SessionValueFingerprintTests(unittest.TestCase):
         ):
             with self.subTest(changed=changed):
                 self.assertNotEqual(descriptor_fingerprint(base), descriptor_fingerprint(changed))
+
+
+class StdioUpstreamTests(unittest.TestCase):
+    FINGERPRINT = "sha256:" + "0" * 64
+
+    def contract(self, **overrides: object) -> McpFilterContract:
+        values: dict[str, object] = {
+            "catalog_id": "terraform_registry",
+            "origin": None,
+            "command": ("terraform-mcp-server", "stdio", "--toolsets=registry"),
+            "allowed_tools": ("search_modules",),
+            "descriptor_fingerprints": {"search_modules": self.FINGERPRINT},
+            "timeout_seconds": 60,
+            "max_response_bytes": 1024,
+        }
+        values.update(overrides)
+        return McpFilterContract(**values)  # type: ignore[arg-type]
+
+    def test_a_contract_names_exactly_one_upstream(self) -> None:
+        self.contract()
+        refused = {
+            "both": {"origin": "https://example.test/mcp"},
+            "neither": {"command": None},
+            "path": {"command": ("/usr/bin/terraform-mcp-server",)},
+            "shell": {"command": ("terraform-mcp-server", "stdio;rm")},
+            "empty": {"command": ()},
+        }
+        for name, overrides in refused.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.contract(**overrides)
+
+    def test_shipped_terraform_contract_loads_as_a_local_upstream(self) -> None:
+        from pathlib import Path
+
+        from src.mcp_contract import load_filter_contract
+
+        contract = load_filter_contract(
+            Path("mcp/contracts/terraform_registry.json"), "terraform_registry"
+        )
+        self.assertIsNone(contract.origin)
+        self.assertEqual("terraform-mcp-server", contract.command[0])
+        self.assertIn("--toolsets=registry", contract.command)
+
+    def test_missing_executable_fails_and_the_server_gets_a_bare_environment(self) -> None:
+        import os
+        import stat
+        import tempfile
+        from pathlib import Path
+
+        from src.mcp_filter import SdkStdioUpstream, resolve_executable
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with self.assertRaises(MCPError):
+                SdkStdioUpstream(self.contract(), environ={"PATH": "", "HOME": directory})
+            binary = home / ".local" / "bin" / "terraform-mcp-server"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("#!/bin/sh\n", encoding="utf-8")
+            binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+            self.assertEqual(str(binary), resolve_executable("terraform-mcp-server", {"PATH": ""}, home=home))
+            environ = {"PATH": "", "HOME": directory, "TFE_TOKEN": "secret", "HTTPS_PROXY": "http://proxy"}
+            upstream = SdkStdioUpstream(self.contract(), environ=environ)
+            params = upstream.client.server
+            try:
+                self.assertEqual(str(binary), params.command)
+                self.assertNotIn("TFE_TOKEN", params.env)
+                self.assertEqual("http://proxy", params.env["HTTPS_PROXY"])
+                self.assertNotEqual(directory, params.env["HOME"])
+                self.assertTrue(os.path.isdir(params.env["HOME"]))
+            finally:
+                asyncio.run(upstream.close())
+            self.assertFalse(os.path.exists(params.env["HOME"]))

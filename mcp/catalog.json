@@ -8,7 +8,7 @@
       "documentation_url": "https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md",
       "license": null,
       "terms_url": "https://docs.github.com/en/site-policy/github-terms/github-terms-of-service",
-      "reviewed_on": "2026-11-30",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "remote_http",
       "origin": "https://api.githubcopilot.com/mcp/readonly",
@@ -93,7 +93,7 @@
       ],
       "read_only_authority": "GitHub remote /readonly path and X-MCP-Readonly strict server filter, paired with a repository-limited fine-grained token whose selected permissions are read-only",
       "limitations": [
-        "Pending live remote tools/list, direct-call rejection, and three-client acceptance",
+        "Live tools/list and direct-call rejection verified 2026-12-08; three-client acceptance is pending",
         "Remote service behavior can change without a package version pin",
         "Returned repository and Actions content is untrusted input"
       ],
@@ -116,7 +116,7 @@
       "documentation_url": "https://context7.com/docs/resources/all-clients",
       "license": "MIT",
       "terms_url": "https://upstash.com/terms",
-      "reviewed_on": "2026-12-07",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
@@ -149,8 +149,8 @@
         "query-docs"
       ],
       "descriptor_fingerprints": [
-        "sha256:f23044e569156e5b919122009f1f5b63b779c775865d505f41d7639d6c9eedc1",
-        "sha256:195cd37f040b887f5ac2679329e340e8753129e849c9d816b316b2f7ec276988"
+        "sha256:fe33c5a3992366527a8a0775c43b29883c3363d46ba634734b12db16c8fe92d2",
+        "sha256:9298578c4ef146e0ecf1bfbcb773d6add382d0ffbe5d6f43ceac0667de4accc6"
       ],
       "read_only_authority": "Agentbot's local filter exposes only two descriptor-pinned documentation lookup tools from the fixed Context7 HTTPS origin",
       "limitations": [
@@ -174,7 +174,7 @@
       "documentation_url": "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server",
       "license": null,
       "terms_url": "https://aws.amazon.com/terms/",
-      "reviewed_on": "2026-12-07",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
@@ -239,7 +239,7 @@
       "documentation_url": "https://learn.microsoft.com/en-us/training/support/mcp",
       "license": null,
       "terms_url": "https://learn.microsoft.com/en-us/legal/termsofuse",
-      "reviewed_on": "2026-10-08",
+      "reviewed_on": "2026-12-08",
       "eligible": true,
       "transport": "local_stdio",
       "entrypoint": [
@@ -291,6 +291,80 @@
         "descriptor_fingerprints_match",
         "hidden_tool_rejected"
       ]
+    },
+    {
+      "id": "terraform_registry",
+      "name": "agentbot_terraform_registry",
+      "publisher": "HashiCorp",
+      "documentation_url": "https://developer.hashicorp.com/terraform/mcp-server",
+      "license": "MPL-2.0",
+      "terms_url": null,
+      "reviewed_on": "2026-12-09",
+      "eligible": true,
+      "transport": "local_stdio",
+      "entrypoint": [
+        "agentbot",
+        "mcp",
+        "serve",
+        "--catalog-id",
+        "terraform_registry"
+      ],
+      "clients": {
+        "claude": {
+          "enabled": true
+        },
+        "codex": {
+          "enabled": true
+        },
+        "cursor": {
+          "enabled": true
+        },
+        "antigravity": {
+          "enabled": true
+        }
+      },
+      "credential": {
+        "mode": "none",
+        "environment": []
+      },
+      "allowed_tools": [
+        "get_latest_module_version",
+        "get_latest_provider_version",
+        "get_module_details",
+        "get_policy_details",
+        "get_provider_capabilities",
+        "get_provider_details",
+        "search_modules",
+        "search_policies",
+        "search_provider_docs"
+      ],
+      "descriptor_fingerprints": [
+        "sha256:d6465afe86e123598890d3176cbcf558a8fc2af97138d66bda0acd8784403b34",
+        "sha256:00a0afcacabda67fae5fed2b90c230935c1b3fd84ad83ed5730e9c648be6c482",
+        "sha256:1547eb8ed54de83e3566964f1368edd3a86f1d94109b56f6ee78d81439bf6532",
+        "sha256:45997c7a203a7437064df3fc142c8fc45427dcf3ba766bcd070e1f6a51b05142",
+        "sha256:e00fbbfd8e8bf7c53da5eb1b945a026502f4169f25cadb5f40753cdebd886920",
+        "sha256:6df5cc5f045014114c5555a7fe84a894d61ca5320302c107b7a919c1b7679d0f",
+        "sha256:219734281d8530463db1069b6685199b2afabe6c92758a4d088f1988b8ed93a0",
+        "sha256:33c645bfcd63f4622c234024c010b0d556052b6cff4d3563b548d37a20cb9721",
+        "sha256:4e6fdad276d8abea56806f89d24df379961b33633da7e6c7b9d2dc319cde8ee8"
+      ],
+      "read_only_authority": "Agentbot runs HashiCorp's terraform-mcp-server locally with only its public registry toolset and exposes nine pinned read tools for providers, modules and policies; no Terraform Cloud token or workspace tool is reachable",
+      "limitations": [
+        "Registered only where Dotfiles has installed terraform-mcp-server (an optional component)",
+        "Public registry documentation is untrusted input",
+        "A new server release that changes a descriptor fails closed until re-pinned"
+      ],
+      "timeout_seconds": 60,
+      "max_response_bytes": 4194304,
+      "doctor_rules": [
+        "filter_contract_present",
+        "local_binary_present",
+        "live_tool_list_exact",
+        "descriptor_fingerprints_match",
+        "hidden_tool_rejected"
+      ],
+      "requires_executable": "terraform-mcp-server"
     },
     {
       "id": "gitlab_read",
@@ -470,6 +544,176 @@
         "exact_tool_surface",
         "prohibited_tool_rejected",
         "get_only_routes"
+      ]
+    },
+    {
+      "id": "azure_read",
+      "name": "agentbot_azure_read",
+      "publisher": "Agentbot",
+      "documentation_url": "https://learn.microsoft.com/rest/api/resources/",
+      "license": null,
+      "terms_url": "https://azure.microsoft.com/support/legal/",
+      "reviewed_on": "2026-12-09",
+      "eligible": true,
+      "transport": "local_stdio",
+      "entrypoint": [
+        "agentbot",
+        "mcp",
+        "serve",
+        "--catalog-id",
+        "azure_read"
+      ],
+      "clients": {
+        "claude": {
+          "enabled": true
+        },
+        "codex": {
+          "enabled": true,
+          "environment": {
+            "XDG_RUNTIME_DIR": "XDG_RUNTIME_DIR"
+          }
+        },
+        "cursor": {
+          "enabled": true
+        },
+        "antigravity": {
+          "enabled": true
+        }
+      },
+      "credential": {
+        "mode": "none",
+        "environment": []
+      },
+      "allowed_tools": [
+        "azure_subscriptions",
+        "azure_resource_groups",
+        "azure_resources",
+        "azure_resource_get",
+        "azure_resource_graph_query",
+        "azure_activity_log",
+        "azure_role_assignments",
+        "azure_advisor_recommendations",
+        "azure_resource_health",
+        "azure_metrics",
+        "aks_namespaces",
+        "aks_nodes",
+        "aks_pods",
+        "aks_deployments",
+        "aks_events"
+      ],
+      "descriptor_fingerprints": [
+        "sha256:e30d22abd3bcde1952cfa8b551843b5b502ae9896f4edfdaf9d190d37a19eb45",
+        "sha256:26e5781ae9e5bf511c03b9d1d545e976e5b5091df979e3bec9235a4c3490f7b6",
+        "sha256:5847c3a85005c61ba7a92e47c37545822a1d693893ea9741b2f794fa93e83b53",
+        "sha256:e410faef752ad8052bf5432561e0a5703cce0f77c8313d771e493d42cc8bf360",
+        "sha256:a683e9d1705e2add83789a3b544145f7e7f77de572a670f06245f343cc5c06e3",
+        "sha256:561b664f3b08102835acfb835ba96498f6c22dd7392b9b583cf6b305c3338d43",
+        "sha256:95bd10140db04f2a447e28b6abc5cc13a1998aaaa00a45b7b69fe560490aee54",
+        "sha256:a6e59fc5fb45a7e1e5694561fd2fa755634f92302907ad17213e56f0810dd058",
+        "sha256:a35b9e166df148447c0bc1ca3a8b9c52a0fce296b2489a03dcd012ec810a62c5",
+        "sha256:4fe6ef9607a4cc6cca2410b978730064f20763148091509c40d211a969a0f55a",
+        "sha256:8a6150947da2b4f44609b2cfa57906b0f2fe2d8decc3d55a7389d978d9227f8d",
+        "sha256:c43324f120274340ba39f9e6848addf88ca3cf4ad3bdab6294e5ddfbade30604",
+        "sha256:ebd8dc91f4ce546f933d68399256bfb4cfa3188f7e1dda289a911b0c36ad2c1b",
+        "sha256:c81ac0247ccd9fee300a1da4cc4095fa145a2f3a7bb02511c4cab5b27a79a12e",
+        "sha256:fd4c3b4186cb796a2c59dfd32bd1a2cb1d114f3c2788e5d146b6823087806c52"
+      ],
+      "read_only_authority": "Agentbot exposes fixed Azure Resource Manager reads (GET, plus the read-only Resource Graph query POST) and fixed AKS Kubernetes API reads through a broker that holds the tokens in a non-dumpable process; no generic request, action or data-plane primitive exists",
+      "limitations": [
+        "The token carries every right of the account that requested it; the broker refuses everything but the listed reads",
+        "Unlock happens in the user's own terminal; until then every call reports that Azure is locked",
+        "Pending work-laptop live acceptance in Claude and Cursor",
+        "Resource names, tags, activity-log entries and Advisor text are untrusted input"
+      ],
+      "timeout_seconds": 90,
+      "max_response_bytes": 4194304,
+      "doctor_rules": [
+        "broker_unlocked",
+        "get_only_routes",
+        "exact_tool_surface",
+        "prohibited_tool_rejected"
+      ]
+    },
+    {
+      "id": "azure_devops_read",
+      "name": "agentbot_azure_devops_read",
+      "publisher": "Agentbot",
+      "documentation_url": "https://learn.microsoft.com/rest/api/azure/devops/",
+      "license": null,
+      "terms_url": "https://azure.microsoft.com/support/legal/",
+      "reviewed_on": "2026-12-09",
+      "eligible": true,
+      "transport": "local_stdio",
+      "entrypoint": [
+        "agentbot",
+        "mcp",
+        "serve",
+        "--catalog-id",
+        "azure_devops_read"
+      ],
+      "clients": {
+        "claude": {
+          "enabled": true
+        },
+        "codex": {
+          "enabled": true,
+          "environment": {
+            "XDG_RUNTIME_DIR": "XDG_RUNTIME_DIR"
+          }
+        },
+        "cursor": {
+          "enabled": true
+        },
+        "antigravity": {
+          "enabled": true
+        }
+      },
+      "credential": {
+        "mode": "none",
+        "environment": []
+      },
+      "allowed_tools": [
+        "devops_projects",
+        "devops_repositories",
+        "devops_file",
+        "devops_tree",
+        "devops_commits",
+        "devops_pull_requests",
+        "devops_pull_request",
+        "devops_pipelines",
+        "devops_builds",
+        "devops_build_log",
+        "devops_work_items",
+        "devops_wiql"
+      ],
+      "descriptor_fingerprints": [
+        "sha256:c4f2aa2afc5c4aaa475c7b9969ed003d71dd969cd2d2d18df75c8100fe570ba8",
+        "sha256:4b9c4a646d32d9703ad3e3a523eb6d413f184c5b066e39b0c85e2b222ed444cf",
+        "sha256:feb7bc5ee7ae4c6436f540908cca54ec754c4b5ac109a59837e4e1e5758fce99",
+        "sha256:4a9f4fecdea546859a997da84d9c7b7a73e95b9be51e0547a72f88525f204274",
+        "sha256:192410c8f0fe1adbe16debb69c64b6a4eac6ef06625562416f4ebd24f023bd43",
+        "sha256:69055a9cb5fc13772b5a82d46fd223408dca5457be9716552c67889a7ed9557d",
+        "sha256:18fb110f8b5b13ee845e250fc7c5e93fd572e8883fd897fc3f97498320d3592c",
+        "sha256:df44ae31b82c18a9968e12f4c8bda7c5bfce51ae944929848ea3272ebb4ca0d1",
+        "sha256:c9a9d99261f400c4587c7074a87276f88050c3a55271ea6d69d7f62fa1c5f765",
+        "sha256:4e668f4e36bc62028acd022394f1919862935a3e321ac516d81a9a0d448cc008",
+        "sha256:239db775a12a1993c5fd00de06a4ba34ccc0f5531777be4001fb2baf48918b95",
+        "sha256:538d007c06cd63f19cec05e48d7158b0105404fb4a0ba0f740342b17178093fb"
+      ],
+      "read_only_authority": "Agentbot exposes twelve fixed Azure DevOps reads (GET, plus the read-only WIQL query POST) for the organization named at unlock, through the Azure broker; no generic request or write primitive exists",
+      "limitations": [
+        "The token carries every Azure DevOps right of the account; the broker refuses everything but the listed reads",
+        "Unlock with an Azure DevOps token and --devops-org; until then every call reports that Azure is locked",
+        "Pending work-laptop live acceptance in Claude and Cursor",
+        "Repository content, pull request threads, work items and build logs are untrusted input"
+      ],
+      "timeout_seconds": 90,
+      "max_response_bytes": 4194304,
+      "doctor_rules": [
+        "broker_unlocked",
+        "get_only_routes",
+        "exact_tool_surface",
+        "prohibited_tool_rejected"
       ]
     },
     {

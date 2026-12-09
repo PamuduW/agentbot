@@ -2,7 +2,7 @@
   "version": 1,
   "id": "github",
   "publisher": "GitHub",
-  "reviewed_on": "2026-09-14",
+  "reviewed_on": "2026-12-08",
   "source_revision": "7d13a7ad6f2a17f351a6d77ce280c85ae1821f4d",
   "sources": [
     "https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md",

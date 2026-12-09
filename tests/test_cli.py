@@ -436,6 +436,8 @@ class CliTests(unittest.TestCase):
                 # stays in the Bash helper both products share.
                 "gitlab-token",
                 "atlassian-token",
+                # Read-only Azure through the token broker (2026-12-09).
+                "azure",
                 "memory",
                 "cli-config",
                 "cursor",

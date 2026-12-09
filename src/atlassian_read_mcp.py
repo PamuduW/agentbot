@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import json
 import os
-import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -123,9 +123,27 @@ ATLASSIAN_TOOL_SPECS = (
 
 
 class AtlassianReadMcp:
-    def __init__(self, client: AtlassianReadClient) -> None:
-        self.client = client
+    def __init__(
+        self,
+        client: AtlassianReadClient | None = None,
+        *,
+        load_client: Callable[[], AtlassianReadClient] | None = None,
+    ) -> None:
+        if (client is None) == (load_client is None):
+            raise ValueError("give exactly one of client or load_client")
+        self._client = client
+        self._load_client = load_client
         self._specs = {spec.name: spec for spec in ATLASSIAN_TOOL_SPECS}
+
+    @property
+    def client(self) -> AtlassianReadClient:
+        # Loaded on first use and kept, so a server started before the
+        # settings were saved picks them up without a client restart.
+        if self._client is None and self._load_client is not None:
+            self._client = self._load_client()
+        if self._client is None:
+            raise TokenError("Atlassian settings are not loaded")
+        return self._client
 
     def tools(self) -> tuple[Tool, ...]:
         return tuple(
@@ -159,7 +177,11 @@ class AtlassianReadMcp:
             ):
                 raise MCPError(-32602, "invalid Atlassian tool arguments")
         try:
-            payload = getattr(self.client, spec.name)(**arguments)
+            client = self.client
+        except (AtlassianReadError, TokenError) as error:
+            raise MCPError(-32000, str(error)) from None
+        try:
+            payload = getattr(client, spec.name)(**arguments)
             encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
             size = len(encoded.encode("utf-8"))
         except AtlassianReadError as error:
@@ -195,13 +217,13 @@ async def run_atlassian_stdio(facade: AtlassianReadMcp) -> None:
 
 def main(argv: list[str] | None = None, *, config_home: Path | None = None) -> int:
     argparse.ArgumentParser(prog="agentbot-atlassian-read").parse_args(argv)
-    try:
-        settings = resolve(config_home or default_paths().config_home, os.environ)
-        client = AtlassianReadClient(*(settings[key] for key in KEYS))
-    except (AtlassianReadError, TokenError) as error:
-        print(str(error), file=sys.stderr)
-        return 1
-    asyncio.run(run_atlassian_stdio(AtlassianReadMcp(client)))
+    home = config_home or default_paths().config_home
+
+    def load_client() -> AtlassianReadClient:
+        settings = resolve(home, os.environ)
+        return AtlassianReadClient(*(settings[key] for key in KEYS))
+
+    asyncio.run(run_atlassian_stdio(AtlassianReadMcp(load_client=load_client)))
     return 0
 
 

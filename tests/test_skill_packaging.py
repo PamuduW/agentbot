@@ -289,7 +289,7 @@ class SkillPackagingTests(unittest.TestCase):
             self.assertEqual([], namespace["command"](review=False))
 
     def test_each_devops_skill_has_its_own_report_format(self):
-        names = ["github-actions", "k8s", "owasp"]
+        names = ["github-actions", "owasp"]
         self.write("_docs/REVIEW-REPORT.md", "# Report format\n")
         for name in names:
             self.write(f"skills/{name}/SKILL.md", f"---\nname: {name}\n---\n[format](../../_docs/REVIEW-REPORT.md)\n")
@@ -300,6 +300,37 @@ class SkillPackagingTests(unittest.TestCase):
             skill = installed / name
             self.assertEqual("# Report format\n", (skill / "references/REVIEW-REPORT.md").read_text())
             self.assertIn("](references/REVIEW-REPORT.md)", (skill / "SKILL.md").read_text())
+
+    def test_model_invocable_skills_lose_only_the_manual_only_flag(self):
+        flagged = "---\nname: {0}\ndescription: d\ndisable-model-invocation: true\n---\n# Body\n"
+        for name in ("to-spec", "teach"):
+            self.write(f"skills/{name}/SKILL.md", flagged.format(name))
+        self.write("skills/pr/SKILL.md", "---\nname: pr\ndescription: d\n---\n# Body\n")
+        source = SkillSourceEntry(
+            id="akindu", repo="Akindu23/my-agent-skills",
+            skills=["to-spec", "teach", "pr"], model_invocable=["to-spec", "pr"],
+        )
+        with prepared_checkout(source, self.checkout, "a" * 40) as prepared:
+            spec = (prepared / "skills/to-spec/SKILL.md").read_text()
+            pr = (prepared / "skills/pr/SKILL.md").read_text()
+            teach = (prepared / "skills/teach/SKILL.md").read_text()
+        self.assertEqual("---\nname: to-spec\ndescription: d\n---\n# Body\n", spec)
+        self.assertEqual("---\nname: pr\ndescription: d\n---\n# Body\n", pr)
+        self.assertIn("disable-model-invocation: true", teach)
+        self.assertNotIn("Agentbot native workflow", spec)
+
+    def test_unexpected_invocation_setting_stops_packaging(self):
+        self.write(
+            "skills/to-spec/SKILL.md",
+            "---\nname: to-spec\ndisable-model-invocation: \"true\"\n---\n# Body\n",
+        )
+        source = SkillSourceEntry(
+            id="akindu", repo="Akindu23/my-agent-skills",
+            skills=["to-spec"], model_invocable=["to-spec"],
+        )
+        with self.assertRaisesRegex(ValueError, "invocation setting changed"):
+            with prepared_checkout(source, self.checkout, "a" * 40):
+                pass
 
     def test_citation_verifier_is_stateless_and_keeps_other_sections(self):
         self.write("skills/verify-citations/SKILL.md", "---\nname: verify-citations\n---\n# Verify\nRun scripts/verify.py\n\n## Memory\nRead .paper-memory and ../paper-profile/references/paper-memory-convention.md\nRun reflect-and-improve reflect_log.py\n\n## References\nKeep this section.\n")

@@ -67,6 +67,9 @@ class McpCatalogEntry:
     timeout_seconds: int
     max_response_bytes: int
     doctor_rules: tuple[str, ...]
+    # A local upstream's executable (Dotfiles installs it). Without it the
+    # entry is not registered, so no client starts a server that cannot run.
+    requires_executable: str | None = None
 
 
 @dataclass(frozen=True)

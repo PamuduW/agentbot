@@ -17,7 +17,16 @@ JSON objects declare no leaves. If a declared object would replace an existing
 non-object value, preview reports a conflict and the whole apply is refused.
 The Claude declaration includes the current model, effort, display, and
 notification preferences, plus its supported automatic-memory switch. Hooks,
-permission rules, plugins and client state remain outside this declaration.
+allow and ask rules, plugins and client state remain outside this declaration.
+
+It also declares `permissions.deny`: Claude's file tools, and shell commands it
+recognizes such as `cat`, may not read or edit the Azure CLI sign-in cache
+(`~/.azure/`) or Agentbot's saved GitLab, GitHub and Atlassian credentials, and
+`az account get-access-token` is denied. Agentbot owns this list whole. Put
+personal deny rules in a project's `.claude/settings.json` or
+`settings.local.json`: Claude merges deny lists across scopes, and a deny at any
+scope wins. These rules are not a sandbox (a script that opens a file itself
+is not stopped); the global baseline carries the same rule for every client.
 Codex owns only the declared keys, including `features.memories`.
 
 Cursor's declared `approvalMode` is `unrestricted`, so commands run without
