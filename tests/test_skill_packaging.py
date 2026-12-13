@@ -59,6 +59,75 @@ SDD_LEGACY = """# plan's parent-directory name, then a counter. A workspace with
 # pre-marker legacy one, and either way the plan claims it by writing one.
 """
 
+SDD_71_WORKSPACE = '''#!/usr/bin/env bash
+set -euo pipefail
+root=$PWD
+base="$root/.superpowers/sdd"
+# plan's parent-directory name, then a counter up to 100. Each candidate is
+# claimed lock-free by staging a populated .plan-path.<pid> file and atomically
+# linking it to plan-path (falling back to noclobber creation on filesystems
+# without hardlinks). A workspace with no marker
+# predates the marker scheme and is adopted for the current plan so in-flight
+# workspaces keep resolving — which means the first collision on such a
+# legacy workspace adopts instead of detecting; acceptable, marker-less
+# workspaces age out as plans finish.
+slug=plan
+parent=docs
+plan_id=docs/plan.md
+plan_abs="$root/$plan_id"
+print_dir() { printf '%s\\n' "$1"; }
+find_claimed() {
+  local cand="$base/$slug"
+  if [ -f "$cand/plan-path" ] && [ "$(cat "$cand/plan-path")" = "$plan_id" ]; then
+    printf '%s\\n' "$cand"; return 0
+  fi
+  cand="$base/$slug-$parent"
+  if [ -f "$cand/plan-path" ] && [ "$(cat "$cand/plan-path")" = "$plan_id" ]; then
+    printf '%s\\n' "$cand"; return 0
+  fi
+  local n=2
+  while [ "$n" -le 100 ]; do
+    cand="$base/$slug-$parent-$n"
+    if [ -f "$cand/plan-path" ] && [ "$(cat "$cand/plan-path")" = "$plan_id" ]; then
+      printf '%s\\n' "$cand"; return 0
+    fi
+    n=$((n + 1))
+  done
+  return 1
+}
+
+if [ ! -f "$plan_abs" ]; then
+  if [ -d "$base" ] && dir=$(find_claimed); then
+    print_dir "$dir"
+    exit 0
+  fi
+  echo "no such plan file: $plan" >&2
+  exit 2
+fi
+
+
+mkdir -p "$base"
+# True when the workspace at $1 is (or becomes) this plan's: an existing
+# marker must name this plan; a missing marker means a new workspace or a
+# pre-marker legacy one, and either way the plan claims it atomically by
+# staging a populated marker file and linking it into place.
+claim_candidate() {
+  local cand=$1
+  if [ -e "$cand" ] && [ ! -d "$cand" ]; then
+    return 1
+  fi
+  mkdir -p "$cand" 2>/dev/null || return 1
+  if [ -f "$cand/plan-path" ]; then
+    [ "$(cat "$cand/plan-path")" = "$plan_id" ] && { dir=$cand; return 0; }
+    return 1
+  fi
+  printf '%s\\n' "$plan_id" > "$cand/plan-path"
+  [ -f "$cand/plan-path" ] && [ "$(cat "$cand/plan-path")" = "$plan_id" ] && { dir=$cand; return 0; }
+}
+claim_candidate "$base/$slug" || claim_candidate "$base/$slug-$parent"
+print_dir "$dir"
+'''
+
 GOLDEN_PATH = '''#!/bin/bash
 # create-service.sh - Golden path for new services
 
@@ -242,6 +311,22 @@ class SkillPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ignore check changed"):
             self.install("obra/superpowers", ["using-git-worktrees"])
         self.assertFalse(self.lock.exists())
+
+    def test_superpowers_71_worktree_rule_requires_commit_authorization(self):
+        self.write("skills/using-git-worktrees/SKILL.md", """---
+name: using-git-worktrees
+---
+```bash
+git check-ignore -q "<project-local-worktree-dir>/"
+```
+
+**If NOT ignored (exit 1):** Add to `.gitignore`, commit the change, then proceed.
+""")
+        installed = self.install("obra/superpowers", ["using-git-worktrees"])
+        text = (installed / "using-git-worktrees/SKILL.md").read_text()
+        self.assertIn('git check-ignore -q -- "${LOCATION:', text)
+        self.assertIn("Commit only with explicit task\nauthorization", text)
+        self.assertNotIn("commit the change, then proceed", text)
 
     def test_gitlab_root_skill_preserves_failed_verification_exit(self):
         self.write("SKILL.md", "---\nname: gitlab-ci-skill\n---\n# Verify\n")
@@ -439,6 +524,48 @@ class SkillPackagingTests(unittest.TestCase):
                     self.assertEqual(0, run.returncode, run.stderr)
                     self.assertEqual(str(base / "plan-project"), run.stdout.strip())
                     self.assertEqual(["sentinel"], [p.name for p in previous.iterdir()])
+
+    def test_superpowers_71_workspace_ignores_unowned_candidates(self):
+        source = self.workspace_fixture()
+        self.write("skills/subagent-driven-development/scripts/sdd-workspace", SDD_71_WORKSPACE)
+        project = self.root / "project"
+        docs = project / "docs"
+        docs.mkdir(parents=True)
+        plan = docs / "plan.md"
+        plan.touch()
+        base = project / ".superpowers/sdd"
+        existing = base / "plan"
+        existing.mkdir(parents=True)
+        outside = self.root / "outside"
+        outside.mkdir()
+        marker = outside / "plan-path"
+        marker.write_text("docs/plan.md\n")
+
+        with prepared_checkout(source, self.checkout, "a" * 40) as prepared:
+            script = prepared / "skills/subagent-driven-development/scripts/sdd-workspace"
+            for linked in ("unmarked", "directory", "marker"):
+                with self.subTest(linked=linked):
+                    if linked == "directory":
+                        existing.rmdir()
+                        existing.symlink_to(outside, target_is_directory=True)
+                    elif linked == "marker":
+                        existing.unlink()
+                        existing.mkdir()
+                        (existing / "plan-path").symlink_to(marker)
+                    run = subprocess.run(["bash", str(script)], cwd=project, capture_output=True, text=True)
+                    self.assertEqual(0, run.returncode, run.stderr)
+                    self.assertEqual(str(base / "plan-docs"), run.stdout.strip())
+                    if linked == "unmarked":
+                        self.assertFalse((existing / "plan-path").exists())
+                    if linked == "directory":
+                        self.assertTrue(existing.is_symlink())
+            plan.unlink()
+            run = subprocess.run(["bash", str(script)], cwd=project, capture_output=True, text=True)
+            self.assertEqual(0, run.returncode, run.stderr)
+            self.assertEqual(str(base / "plan-docs"), run.stdout.strip())
+            self.assertTrue((existing / "plan-path").is_symlink())
+            self.assertEqual("docs/plan.md\n", marker.read_text())
+
 
     def test_golden_path_clone_failure_preserves_the_callers_files(self):
         self.write("skills/devops-engineer/SKILL.md", "---\nname: devops-engineer\n---\nPlatform guide\n")
