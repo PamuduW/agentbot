@@ -95,6 +95,82 @@ _SAFE_SDD_OWNS = '''owns() {
     printf '%s\\n' "$plan_id" > "$1/plan-path" || exit 2
   fi
 }'''
+_SDD_WORKSPACE_CHANGED = "subagent-driven-development safety support changed: scripts/sdd-workspace; review its packaging"
+_SDD_STORAGE = '''base="$root/.superpowers/sdd"
+if [ -L "$root/.superpowers" ] || [ -L "$base" ] || [ -L "$base/.gitignore" ]; then
+  echo "Refusing linked SDD workspace storage" >&2
+  exit 2
+fi'''
+_SDD_71_LEGACY = """# plan's parent-directory name, then a counter up to 100. Each candidate is
+# claimed lock-free by staging a populated .plan-path.<pid> file and atomically
+# linking it to plan-path (falling back to noclobber creation on filesystems
+# without hardlinks). A workspace with no marker
+# predates the marker scheme and is adopted for the current plan so in-flight
+# workspaces keep resolving — which means the first collision on such a
+# legacy workspace adopts instead of detecting; acceptable, marker-less
+# workspaces age out as plans finish."""
+_SDD_71_CLAIM = '''# True when the workspace at $1 is (or becomes) this plan's: an existing
+# marker must name this plan; a missing marker means a new workspace or a
+# pre-marker legacy one, and either way the plan claims it atomically by
+# staging a populated marker file and linking it into place.
+claim_candidate() {
+  local cand=$1
+  if [ -e "$cand" ] && [ ! -d "$cand" ]; then
+    return 1
+  fi
+  mkdir -p "$cand" 2>/dev/null || return 1
+  if [ -f "$cand/plan-path" ]; then
+    [ "$(cat "$cand/plan-path")" = "$plan_id" ] && { dir=$cand; return 0; }
+    return 1
+  fi
+'''
+_SAFE_SDD_71_CLAIM = '''# Reuse this plan's marked workspace or create a fresh candidate.
+claim_candidate() {
+  local cand=$1
+  if ! mkdir "$cand" 2>/dev/null; then
+    owns_candidate "$cand" || return 1
+    dir=$cand
+    return 0
+  fi
+'''
+_SDD_71_MARKER_CHECK = '[ -f "$cand/plan-path" ] && [ "$(cat "$cand/plan-path")" = "$plan_id" ]'
+_SDD_71_OWNERSHIP = '''owns_candidate() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/plan-path" ] \\
+    && [ ! -L "$1/plan-path" ] && [ "$(cat "$1/plan-path")" = "$plan_id" ]
+}'''
+
+
+def _adapt_sdd_workspace(script: str) -> str:
+    edits: tuple[tuple[str, str], ...]
+    if "claim_candidate() {" in script:
+        if script.count(_SDD_71_MARKER_CHECK) != 4:
+            raise ValueError(_SDD_WORKSPACE_CHANGED)
+        script = script.replace(_SDD_71_MARKER_CHECK, 'owns_candidate "$cand"')
+        edits = (
+            (_SDD_71_LEGACY,
+             "# plan's parent-directory name, then a counter up to 100. Unmarked existing\n"
+             "# directories and symlinks are skipped."),
+            (_SDD_71_CLAIM, _SAFE_SDD_71_CLAIM),
+            ("find_claimed() {", _SDD_71_OWNERSHIP + "\n\nfind_claimed() {"),
+        )
+    else:
+        edits = (
+            (_SDD_STORAGE, _SDD_STORAGE + '\nmkdir -p "$base" || exit 2'),
+            (_SDD_LEGACY, "# plan's parent-directory name, then a counter. Unmarked existing\n"
+             "# directories and symlinks are preserved and never claimed by a plan."),
+            ("# marker must name this plan; a missing marker means a new workspace or a\n"
+             "# pre-marker legacy one, and either way the plan claims it by writing one.",
+             "# marker must name this plan. Only a newly created directory gets a marker;\n"
+             "# existing unmarked directories are never adopted."),
+            (_SDD_OWNS, _SAFE_SDD_OWNS),
+        )
+    for old, new in edits:
+        if script.count(old) != 1:
+            raise ValueError(_SDD_WORKSPACE_CHANGED)
+        script = script.replace(old, new)
+    return script
+
+
 _ARCHIFY_LEGACY_RULE = (
     "to the global rules file of the current agent (such as `~/.claude/CLAUDE.md`, "
     "`~/.codex/AGENTS.md` or `~/.config/devin/AGENTS.md`) and name the file; "
@@ -133,21 +209,7 @@ _ARCHIFY_OFFER_RULE = (
 
 _FILE_EDITS = {
     ("obra/superpowers", "subagent-driven-development"): (
-        ("scripts/sdd-workspace", _SDD_LEGACY,
-         "# plan's parent-directory name, then a counter. Unmarked existing\n"
-         "# directories and symlinks are preserved and never claimed by a plan."),
-        ("scripts/sdd-workspace",
-         "# marker must name this plan; a missing marker means a new workspace or a\n"
-         "# pre-marker legacy one, and either way the plan claims it by writing one.",
-         "# marker must name this plan. Only a newly created directory gets a marker;\n"
-         "# existing unmarked directories are never adopted."),
-        ("scripts/sdd-workspace", 'base="$root/.superpowers/sdd"', '''base="$root/.superpowers/sdd"
-if [ -L "$root/.superpowers" ] || [ -L "$base" ] || [ -L "$base/.gitignore" ]; then
-  echo "Refusing linked SDD workspace storage" >&2
-  exit 2
-fi
-mkdir -p "$base" || exit 2'''),
-        ("scripts/sdd-workspace", _SDD_OWNS, _SAFE_SDD_OWNS),
+        ("scripts/sdd-workspace", 'base="$root/.superpowers/sdd"', _SDD_STORAGE),
         ("references/final-review.md", _SDD_FINISH, _KEEP_WORKSPACE),
     ),
     ("obra/superpowers", "executing-plans"): (
@@ -247,15 +309,26 @@ actions require task-specific authorization.
             "Commit or push only with explicit authorization for this task",
         )
     elif name == "using-git-worktrees":
-        check = "git check-ignore -q .worktrees 2>/dev/null || git check-ignore -q worktrees 2>/dev/null"
-        if text.count(check) != 1:
+        checks = (
+            "git check-ignore -q .worktrees 2>/dev/null || git check-ignore -q worktrees 2>/dev/null",
+            'git check-ignore -q "<project-local-worktree-dir>/"',
+        )
+        if sum(text.count(check) for check in checks) != 1:
             raise ValueError("using-git-worktrees ignore check changed; review its packaging")
+        check = next(check for check in checks if check in text)
         text = text.replace(check, '# Set LOCATION to the exact directory selected above.\n'
                             'git check-ignore -q -- "${LOCATION:?Set LOCATION to the selected worktree directory}"')
-        rule = "**If NOT ignored:** Add to .gitignore, commit the change, then proceed."
-        if "Add to .gitignore" in text and rule not in text:
+        rules = (
+            "**If NOT ignored:** Add to .gitignore, commit the change, then proceed.",
+            "**If NOT ignored (exit 1):** Add to `.gitignore`, commit the change, then proceed.",
+        )
+        rule_count = sum(text.count(rule) for rule in rules)
+        if rule_count > 1 or (rule_count == 0 and (
+            check == checks[1] or "Add to .gitignore" in text or "Add to `.gitignore`" in text
+        )):
             raise ValueError("using-git-worktrees safety instructions changed; review its packaging")
-        text = text.replace(rule, """**If NOT ignored:** Prefer an authorized external worktree directory. If a
+        for rule in rules:
+            text = text.replace(rule, """**If NOT ignored:** Prefer an authorized external worktree directory. If a
 repository-local directory is required, use a local Git exclude or an in-scope
 .gitignore edit. Preserve existing content. Commit only with explicit task
 authorization; creating a worktree does not grant commit authorization.""")
@@ -296,6 +369,38 @@ def _allow_model_invocation(name: str, text: str) -> str:
     if count > 1 or "disable-model-invocation" in header:
         raise ValueError(f"{name} invocation setting changed; review its packaging")
     return header + text[frontmatter.end():]
+
+
+def _apply_file_edits(
+    repo: str, name: str, checkout: Path, skill_dir: Path, target: Path, text: str, inputs: dict[str, str],
+) -> str:
+    contents: dict[str, str] = {}
+    for relative, old, new in _FILE_EDITS.get((repo, name), ()):
+        support = skill_dir / relative
+        if relative not in contents:
+            if not support.is_file() or support.is_symlink():
+                raise ValueError(f"missing or unsafe skill support: {relative}")
+            contents[relative] = text if relative == "SKILL.md" else support.read_text(encoding="utf-8")
+            inputs[str(support.relative_to(checkout))] = sha256(support.read_bytes()).hexdigest()
+        if name == "archify":
+            matches = [
+                rule for rule in ((old, new), _ARCHIFY_LEGACY_RULE, _ARCHIFY_OFFER_RULE)
+                if rule[0] in contents[relative]
+            ]
+            if len(matches) != 1:
+                raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
+            old, new = matches[0]
+        if contents[relative].count(old) != 1:
+            raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
+        contents[relative] = contents[relative].replace(old, new)
+    for relative, content in contents.items():
+        if relative == "SKILL.md":
+            text = content
+        else:
+            if relative == "scripts/sdd-workspace":
+                content = _adapt_sdd_workspace(content)
+            write_text_atomic(target / relative, content)
+    return text
 
 
 def _prepare_skill(
@@ -363,30 +468,7 @@ def _prepare_skill(
             raise ValueError(f"{name} safety script changed; review its packaging")
         write_text_atomic(target / relative, script.replace(old, new))
         inputs[str(support.relative_to(checkout))] = sha256(support.read_bytes()).hexdigest()
-    contents: dict[str, str] = {}
-    for relative, old, new in _FILE_EDITS.get((source.repo or "", name), ()):
-        support = original.parent / relative
-        if relative not in contents:
-            if not support.is_file() or support.is_symlink():
-                raise ValueError(f"missing or unsafe skill support: {relative}")
-            contents[relative] = text if relative == "SKILL.md" else support.read_text(encoding="utf-8")
-            inputs[str(support.relative_to(checkout))] = sha256(support.read_bytes()).hexdigest()
-        if name == "archify":
-            matches = [
-                rule for rule in ((old, new), _ARCHIFY_LEGACY_RULE, _ARCHIFY_OFFER_RULE)
-                if rule[0] in contents[relative]
-            ]
-            if len(matches) != 1:
-                raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
-            old, new = matches[0]
-        if contents[relative].count(old) != 1:
-            raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
-        contents[relative] = contents[relative].replace(old, new)
-    for relative, content in contents.items():
-        if relative == "SKILL.md":
-            text = content
-        else:
-            write_text_atomic(target / relative, content)
+    text = _apply_file_edits(source.repo or "", name, checkout, original.parent, target, text, inputs)
     text = _allow_model_invocation(name, text) if name in source.model_invocable else text
     write_text_atomic(target / "SKILL.md", text)
     write_text_atomic(
