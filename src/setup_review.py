@@ -35,6 +35,7 @@ from .cli_config import _CREDENTIAL_KEYS, _SECRET_NAME
 from .memory import SECRET_RULES
 from .paths import AgentbotPaths
 from .shared_paths import SharedCheckoutError, shared_root
+from .skill_catalog import clone_pinned_source
 from .skills_sources import load_skills_sources, source_clone_url
 
 PROMPT_VERSION = "setup-review/2"
@@ -518,20 +519,23 @@ def prepare_sources(paths: AgentbotPaths, destination: Path) -> list[SourceCopy]
             continue
         target = destination / source.id
         try:
-            completed = subprocess.run(
-                ["git", "clone", "--depth=1", "--quiet", url, str(target)],
-                capture_output=True,
-                text=True,
-                timeout=CLONE_TIMEOUT_SECONDS,
-                check=False,
-                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
+            if source.revision is not None:
+                clone_pinned_source(url, source.revision, target, timeout=CLONE_TIMEOUT_SECONDS)
+            else:
+                completed = subprocess.run(
+                    ["git", "clone", "--depth=1", "--quiet", url, str(target)],
+                    capture_output=True,
+                    text=True,
+                    timeout=CLONE_TIMEOUT_SECONDS,
+                    check=False,
+                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                )
+                if completed.returncode != 0:
+                    detail = completed.stderr.strip().splitlines()[-1:] or ["clone failed"]
+                    copies.append(SourceCopy(source.id, repo, selection, exclude, None, detail[0]))
+                    continue
+        except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
             copies.append(SourceCopy(source.id, repo, selection, exclude, None, str(error)))
-            continue
-        if completed.returncode != 0:
-            detail = completed.stderr.strip().splitlines()[-1:] or ["clone failed"]
-            copies.append(SourceCopy(source.id, repo, selection, exclude, None, detail[0]))
             continue
         _make_read_only(target)
         copies.append(SourceCopy(source.id, repo, selection, exclude, target))

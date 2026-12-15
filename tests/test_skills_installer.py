@@ -391,6 +391,63 @@ sources:
         ).strip())
 
     @patch("src.skills_installer.run_install_command")
+    def test_claudex_install_and_update_package_the_pin_after_upstream_changes(self, mock_install) -> None:
+        from src.skill_catalog import discover_remote_catalogs, verified_source_checkouts
+        from src.skills_installer import install_source
+        from src.skills_sources import load_skills_sources
+
+        remote = self.root / "remote"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(remote)], check=True)
+        skill = Path("skills/claudex-loop")
+        runner = skill / "scripts/runner.py"
+        (remote / runner).parent.mkdir(parents=True)
+        (remote / skill / "SKILL.md").write_text("---\nname: claudex-loop\n---\n# Review\n")
+        (remote / runner).write_text(
+            "def command():\n    if True:\n        if review:\n            for name in mcp_off:\n                pass\n"
+        )
+        git = ["git", "-C", str(remote)]
+        commit = [
+            *git, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture",
+        ]
+        subprocess.run([*git, "add", "skills"], check=True)
+        subprocess.run(commit, check=True, capture_output=True)
+        pinned = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        (remote / runner).write_text("# Current upstream forwards to another skill\n")
+        subprocess.run([*git, "add", "skills"], check=True)
+        subprocess.run(commit, check=True, capture_output=True)
+
+        manifest = self.root / "skills.sources.yaml"
+        manifest.write_text(
+            "version: 1\nagents: [codex]\nsources:\n"
+            "  - id: claudex-loop\n    repo: chaseai-yt/claudex-loop\n    skills: [claudex-loop]\n"
+            f"    revision: '{pinned}'\n"
+        )
+        config = load_skills_sources(manifest)
+        source, = config.active_sources()
+
+        def check_packaged_runner(argv, **_kwargs):
+            script = (Path(argv[4]) / runner).read_text()
+            self.assertEqual(1, script.count('args += ["-c", "features.hooks=false"]'))
+            return self._success_result(source.id, argv)
+
+        mock_install.side_effect = check_packaged_runner
+        url = remote.as_uri()
+        with (
+            patch("src.skill_catalog.source_clone_url", return_value=url),
+            patch("src.skills_installer.source_clone_url", return_value=url),
+        ):
+            install_source(source, agents=config.agents, global_scope=False)
+            catalogs = discover_remote_catalogs(config)
+            self.assertEqual(pinned, catalogs[0].revision)
+            with verified_source_checkouts(config, catalogs) as checkouts:
+                install_source(
+                    source, agents=config.agents, checkout=checkouts[source.id], global_scope=False
+                )
+            with self.assertRaisesRegex(RuntimeError, "did not match its pinned revision"):
+                install_source(source, agents=config.agents, checkout=remote, global_scope=False)
+        self.assertEqual(2, mock_install.call_count)
+
+    @patch("src.skills_installer.run_install_command")
     def test_restore_uses_lock_revision_and_preserves_manual_skill(self, mock_install) -> None:
         from src.skills_installer import restore_skills
 

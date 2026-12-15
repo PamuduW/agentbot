@@ -73,6 +73,7 @@ class SkillSourceEntry:
     # should be picked up automatically. Packaging removes that one line;
     # Claude's skillOverrides cannot override it.
     model_invocable: list[str] = field(default_factory=list)
+    revision: str | None = None
 
     def excludes(self, skill: str) -> bool:
         return skill in self.exclude
@@ -147,6 +148,16 @@ def validate_skills_sources(
         repo = item.get("repo")
         if repo is not None and not isinstance(repo, str):
             raise SkillsSourcesError(f"{label}: sources[{index}].repo must be a string or null")
+        revision = item.get("revision")
+        if revision is not None and (
+            not isinstance(revision, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", revision)
+            or not repo
+            or source_clone_url(repo.strip()) is None
+        ):
+            raise SkillsSourcesError(
+                f"{label}: sources[{index}].revision requires a remote repo and a full Git commit SHA"
+            )
 
         skills = _require_skills(item.get("skills", []), label=label, index=index)
         enabled = item.get("enabled", True)
@@ -182,6 +193,7 @@ def validate_skills_sources(
                 enabled=enabled,
                 exclude=exclude,
                 model_invocable=model_invocable,
+                revision=revision,
             )
         )
 

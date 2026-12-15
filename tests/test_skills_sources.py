@@ -55,6 +55,19 @@ class SkillsSourcesTests(unittest.TestCase):
         self.assertEqual(["*"], config.sources[0].skills)
         self.assertEqual(["*"], config.sources[1].skills)
 
+    def test_revision_requires_a_full_commit_sha_and_remote_repository(self) -> None:
+        from src.skills_sources import SkillsSourcesError, validate_skills_sources
+
+        source = {"id": "review", "repo": "owner/repo", "skills": ["review"]}
+        manifest = {"version": 1, "agents": ["codex"], "sources": [source]}
+        source["revision"] = "a" * 40
+        self.assertEqual("a" * 40, validate_skills_sources(manifest).sources[0].revision)
+        for revision, repo in (("main", "owner/repo"), ("a" * 40, None), (123, "owner/repo")):
+            with self.subTest(revision=revision, repo=repo):
+                source.update(revision=revision, repo=repo)
+                with self.assertRaisesRegex(SkillsSourcesError, "revision requires"):
+                    validate_skills_sources(manifest)
+
     def test_source_ids_cannot_name_a_path(self) -> None:
         # Source IDs become folder names (setup review's source copies), so an
         # ID that is a path could write outside the folder (pilot 10.7).
