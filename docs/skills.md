@@ -12,6 +12,11 @@ and stops for review if the setting takes any other form. Claude's
 Code 2.1.339 on 2026-12-08), so the file itself has to change. GitHub uses `owner/repo`; explicit
 `github.com/` and `gitlab.com/` prefixes are supported.
 
+An optional `revision` pins a source to a full 40-character Git commit SHA.
+Installs, update previews and applies, and setup reviews all use that commit.
+If the commit is unavailable, Agentbot reports a source failure. Sources
+without a pin follow the upstream default branch.
+
 Agentbot clones each source before invoking the Skills CLI. A planned update
 records the repository, manifest, global lock, and remote revisions, then
 checks those inputs again before apply. A source failure makes the operation
@@ -239,7 +244,10 @@ Each lists only the skills that earned a place:
 - `chaseai-yt/claudex-loop`: `claudex-loop` and `codex-review` (Claude plans,
   Codex reviews), for high-consequence plans, at most two rounds, by hand.
   `codex-review` reads its sibling's files, so the two come together;
-  `codex-build` stays out. Name-only in Claude.
+  `codex-build` stays out. Name-only in Claude. Pinned to the reviewed
+  standalone runner so packaging can still disable native Codex hooks during
+  review. Newer upstream runners forward to the separately installed Council
+  skill.
 - `oaustegard/claude-skills`: `declaring-invariants` only. Name-only in Claude.
 - `nykooi1/vibe-wise`: `learn` and `reset`, an opt-in learning mode. Both are
   user-invocable-only in Claude. Its notes live in a project's `.vibe-wise/`

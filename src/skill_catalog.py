@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .command_runner import CommandRunner
-from .skills_sources import SkillsSourcesConfig, source_clone_url
+from .skills_sources import SkillSourceEntry, SkillsSourcesConfig, source_clone_url
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class StaleSourceCatalogError(RuntimeError):
     """Raised before mutation when a source changed after update preview."""
 
 
-CloneSource = Callable[[str, Path], None]
+CloneSource = Callable[[SkillSourceEntry, Path], None]
 RevisionReader = Callable[[Path], str]
 
 
@@ -47,7 +47,7 @@ def _catalog_workers(count: int) -> int:
 
 
 def _clone_catalogs(
-    sources: list,
+    sources: list[SkillSourceEntry],
     root: Path,
     clone: CloneSource,
     revision: RevisionReader,
@@ -68,9 +68,10 @@ def _clone_catalogs(
     if not sources:
         return ()
 
-    def inspect(source) -> SourceCatalog:
+    def inspect(source: SkillSourceEntry) -> SourceCatalog:
+        assert source.repo is not None
         checkout = root / source.id
-        clone(source.repo, checkout)
+        clone(source, checkout)
         catalog = SourceCatalog(
             source.id,
             source.repo,
@@ -100,7 +101,7 @@ def discover_remote_catalogs(
     progress: Callable[[str, str], None] | None = None,
 ) -> tuple[SourceCatalog, ...]:
     command_runner = runner or CommandRunner()
-    clone = clone_source or (lambda repo, path: _clone_source(repo, path, runner=command_runner))
+    clone = clone_source or (lambda source, path: _clone_catalog_source(source, path, command_runner))
     revision = revision_reader or (lambda path: _revision(path, runner=command_runner))
     sources = [source for source in config.active_sources() if source.repo is not None]
 
@@ -118,7 +119,7 @@ def verified_source_checkouts(
     runner: CommandRunner | None = None,
 ):
     command_runner = runner or CommandRunner()
-    clone = clone_source or (lambda repo, path: _clone_source(repo, path, runner=command_runner))
+    clone = clone_source or (lambda source, path: _clone_catalog_source(source, path, command_runner))
     revision = revision_reader or (lambda path: _revision(path, runner=command_runner))
     expected_by_id = {catalog.source_id: catalog for catalog in expected}
     sources = [source for source in config.active_sources() if source.repo is not None]
@@ -136,6 +137,37 @@ def verified_source_checkouts(
                 "Upstream skill sources changed after preview; preview again before applying."
             )
         yield checkouts
+
+
+def _clone_catalog_source(source: SkillSourceEntry, destination: Path, runner: CommandRunner) -> None:
+    assert source.repo is not None
+    if source.revision is not None:
+        url = source_clone_url(source.repo)
+        if url is None:
+            raise ValueError(f"not a supported skill source: {source.repo!r}")
+        timeout = int(os.environ.get("AGENTBOT_GITHUB_CLONE_TIMEOUT_SECONDS", "300"))
+        clone_pinned_source(url, source.revision, destination, timeout=timeout, runner=runner)
+    else:
+        _clone_source(source.repo, destination, runner=runner)
+
+
+def clone_pinned_source(
+    url: str, revision: str, destination: Path, *, timeout: int, runner: CommandRunner | None = None
+) -> None:
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("invalid pinned skill source revision")
+    command_runner = runner or CommandRunner()
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    for argv in (
+        ["git", "clone", "--depth=1", "--no-checkout", url, str(destination)],
+        ["git", "-C", str(destination), "fetch", "--depth=1", "origin", revision],
+        ["git", "-C", str(destination), "checkout", "--detach", revision],
+    ):
+        result = command_runner.run(argv, timeout_seconds=timeout, env=env)
+        if result.returncode != 0 or result.timed_out:
+            raise RuntimeError(f"unable to check out pinned revision {revision} from {url}")
+    if _revision(destination, runner=command_runner) != revision:
+        raise RuntimeError(f"{url} did not match pinned revision {revision}")
 
 
 def _clone_source(repo: str, destination: Path, *, runner: CommandRunner | None = None) -> None:

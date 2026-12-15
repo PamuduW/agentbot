@@ -220,6 +220,8 @@ sources:
     # together; codex-build (Codex writes the code), claudex-route and legacy/
     # stay out. Name-only in Claude.
     repo: chaseai-yt/claudex-loop
+    # Last reviewed standalone runner. Newer commits forward to the Council skill.
+    revision: 53cddc42e39346fb8c6d5d612281a3b1add14e66
     skills:
       - claudex-loop
       - codex-review

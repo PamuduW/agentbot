@@ -19,6 +19,7 @@ from .models import DoctorIssue
 from .paths import AgentbotPaths
 from .skill_catalog import (
     SourceCatalog,
+    clone_pinned_source,
     discover_remote_catalogs,
     skill_name_from_file,
     verified_source_checkouts,
@@ -243,16 +244,12 @@ def _clone_pinned_source(
     if clone_url is None:
         raise SkillsInstallError(f"not a supported skill source: {repo!r}")
     command_runner = runner or CommandRunner()
-    timeout = _github_clone_timeout_seconds()
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    for argv in (
-        ["git", "clone", "--depth=1", "--no-checkout", clone_url, str(destination)],
-        ["git", "-C", str(destination), "fetch", "--depth=1", "origin", revision],
-        ["git", "-C", str(destination), "checkout", "--detach", revision],
-    ):
-        result = command_runner.run(argv, timeout_seconds=timeout, env=env)
-        if result.returncode != 0 or result.timed_out:
-            raise SkillsInstallError(f"unable to restore reviewed revision for source {repo!r}")
+    try:
+        clone_pinned_source(
+            clone_url, revision, destination, timeout=_github_clone_timeout_seconds(), runner=command_runner
+        )
+    except RuntimeError as error:
+        raise SkillsInstallError(f"unable to check out reviewed revision for source {repo!r}") from error
     if _checkout_revision(destination, runner=command_runner) != revision:
         raise SkillsInstallError(f"restored source {repo!r} did not match its reviewed revision")
 
@@ -623,6 +620,8 @@ def _install_checkout(
     from .skill_packaging import prepared_checkout
 
     source_revision = _checkout_revision(checkout, runner=runner)
+    if source.revision is not None and source_revision != source.revision:
+        raise SkillsInstallError(f"checkout for source {source.id!r} did not match its pinned revision")
     with prepared_checkout(source, checkout, source_revision) as prepared:
         argv[4] = str(prepared)
         argv = _without_excluded(
@@ -693,7 +692,10 @@ def install_source(
         else:
             with tempfile.TemporaryDirectory(prefix="agentbot-skill-") as temp_dir:
                 checkout = Path(temp_dir) / source.id
-                _clone_remote_source(source.repo, checkout, runner=runner)
+                if source.revision is not None:
+                    _clone_pinned_source(source.repo, source.revision, checkout, runner=runner)
+                else:
+                    _clone_remote_source(source.repo, checkout, runner=runner)
                 result = _install_checkout(
                     source, checkout, argv, agents=agents, global_scope=global_scope,
                     global_lock_file=global_lock_file, npx=npx, cwd=cwd, runner=runner,
