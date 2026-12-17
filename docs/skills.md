@@ -189,13 +189,31 @@ skill in fresh Claude and Cursor sessions without workspace skill links.
 Try a synthetic pasted log before testing approved links. A successful
 install alone does not verify invocation or access to GitLab.
 
+## Ticket brief
+
+Give `ticket-brief` a Jira key such as `DEMO-42`, a full Jira issue link
+or a Confluence page. It uses the [Atlassian reader](atlassian-read.md)
+to answer in chat. Ask for linked research to include relevant GitLab
+evidence. The skill identifies inaccessible dependencies and conflicting
+requirements without posting comments or editing files.
+
+The bundled `scripts/resolve_target.py` accepts one key on standard input.
+For a URL, supply the independently verified Atlassian hostname as its
+only argument. It runs offline. A short page link needs the full URL or
+page ID. No new service credentials are required.
+
+Release the skill and resolver on the source default branch before the
+manifest. Verify discovery in fresh Claude and Cursor sessions. Check a
+page-only question, a linked issue with conflicting guidance, a short link
+and an unavailable repository. Keep real examples on approved systems.
+
 ## Claude listing states
 
 Every listed skill's description is sent in every Claude session. The
 `skillOverrides` key in `cli/claude.settings.json` (merged by
 `cli-config apply`, `install` and `update`) sets each declared skill to `on`, `name-only`,
 `user-invocable-only` or `off` without editing the skill. Undeclared personal
-overrides survive. Agent-memory, pipeline triage, adapted brainstorming and text cleaning are
+overrides survive. Agent-memory, pipeline triage, ticket brief, adapted brainstorming and text cleaning are
 explicitly on; co-council is user-invocable-only; native import-memory stays off. Building blocks that
 other skills call are `name-only`, so they stay callable. The overrides also
 cover Claude Code's built-in skills and the skills synced from the claude.ai

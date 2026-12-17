@@ -189,6 +189,7 @@ sources:
       - test-driven-development
       - co-council
       - pipeline-triage
+      - ticket-brief
 
   - id: gitlab-ci-official
     # GitLab's own CI/CD group ships this. Unlike the template stubs that used

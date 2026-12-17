@@ -36,6 +36,9 @@ class SkillsSourcesTests(unittest.TestCase):
         self.assertNotIn("brainstorming", superpowers.skills)
         self.assertNotIn("test-driven-development", superpowers.skills)
 
+        first_party = next(s for s in config.active_sources() if s.repo == "PamuduW/agentbot_skills")
+        self.assertIn("ticket-brief", first_party.skills)
+
         self.assertFalse(any(source.id == "graphify" for source in config.sources))
 
     def test_load_skills_sources_allows_multiple_all_skill_sources(self) -> None:
