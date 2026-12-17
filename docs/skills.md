@@ -221,13 +221,32 @@ checks need a system ShellCheck, and YAML checks need PyYAML (available
 in the Agentbot virtual environment). A missing tool leaves that check
 unverified. Publish the skill and helper before releasing the manifest.
 
+## Deployment review
+
+Use `deployment-review` for a read-only comparison of supplied image
+records or selected local deployment changes. For example, ask “Does the
+QA ARM64 manifest match the build index?” Include the platform descriptors
+and observed digest type. A moving tag or an untyped image ID alone leaves
+the answer unresolved.
+
+For “Review this Helm override before merge”, supply the relevant CI job,
+values, templates and workload configuration. The skill traces likely
+effects and rollback dependencies. It does not run scripts, query a registry
+or cluster, render charts or change a deployment. Keep failed job diagnosis
+with `pipeline-triage` and syntax checks with `shell-yaml-check`.
+
+Publish the skill on the source default branch before releasing the manifest.
+Verify a multi-platform match, an unknown runtime ID and a changed Service
+target port using synthetic inputs.
+
 ## Claude listing states
 
 Every listed skill's description is sent in every Claude session. The
 `skillOverrides` key in `cli/claude.settings.json` (merged by
 `cli-config apply`, `install` and `update`) sets each declared skill to `on`, `name-only`,
 `user-invocable-only` or `off` without editing the skill. Undeclared personal
-overrides survive. Agent-memory, pipeline triage, ticket brief, shell and YAML checks, adapted brainstorming and text cleaning are
+overrides survive. Agent-memory, pipeline triage, ticket brief, shell and YAML checks,
+deployment review, adapted brainstorming and text cleaning are
 explicitly on; co-council is user-invocable-only; native import-memory stays off. Building blocks that
 other skills call are `name-only`, so they stay callable. The overrides also
 cover Claude Code's built-in skills and the skills synced from the claude.ai
