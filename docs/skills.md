@@ -174,13 +174,28 @@ adaptation is a manual edit in the adapting source (`agentbot_skills` keeps the
 steps in `adaptations/README.md`), and the upstream must itself be a managed
 source.
 
+## Pipeline triage
+
+The first-party `pipeline-triage` skill explains a GitLab pipeline, job or
+merge request link, or a pasted CI log. It proposes fixes in chat only.
+GitLab links need the approved GitLab reader. The bundled offline classifier
+checks the HTTPS origin against `GITLAB_MCP_ORIGIN` (default GitLab.com).
+For self-managed instances the classifier and reader must agree on the
+origin. A pasted log can be analysed without a connector.
+
+Release the skill and its `scripts/classify_link.py` on the source default
+branch before releasing the manifest. After a managed update, verify the
+skill in fresh Claude and Cursor sessions without workspace skill links.
+Try a synthetic pasted log before testing approved links. A successful
+install alone does not verify invocation or access to GitLab.
+
 ## Claude listing states
 
 Every listed skill's description is sent in every Claude session. The
 `skillOverrides` key in `cli/claude.settings.json` (merged by
 `cli-config apply`, `install` and `update`) sets each declared skill to `on`, `name-only`,
 `user-invocable-only` or `off` without editing the skill. Undeclared personal
-overrides survive. Agent-memory, adapted brainstorming and text cleaning are
+overrides survive. Agent-memory, pipeline triage, adapted brainstorming and text cleaning are
 explicitly on; co-council is user-invocable-only; native import-memory stays off. Building blocks that
 other skills call are `name-only`, so they stay callable. The overrides also
 cover Claude Code's built-in skills and the skills synced from the claude.ai
