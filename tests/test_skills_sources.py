@@ -39,6 +39,7 @@ class SkillsSourcesTests(unittest.TestCase):
         first_party = next(s for s in config.active_sources() if s.repo == "PamuduW/agentbot_skills")
         self.assertIn("ticket-brief", first_party.skills)
         self.assertIn("shell-yaml-check", first_party.skills)
+        self.assertIn("deployment-review", first_party.skills)
 
         self.assertFalse(any(source.id == "graphify" for source in config.sources))
 
