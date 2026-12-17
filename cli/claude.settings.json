@@ -80,6 +80,7 @@
     "obsidian-markdown": "on",
     "owasp": "on",
     "pdf": "name-only",
+    "pipeline-triage": "on",
     "plain-ask": "name-only",
     "playwright-cli": "on",
     "pptx": "name-only",
