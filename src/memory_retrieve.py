@@ -191,7 +191,7 @@ def candidates(
         if state is not None and not request.history:
             exclude(state)
             continue
-        labels = (state,) if state else ()
+        labels: tuple[str, ...] = (state,) if state else ()
         if record.due(day):
             labels = (*labels, "review due")
         key = pool if pool != "other" else f"other:{','.join(record.projects)}"
