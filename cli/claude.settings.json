@@ -97,6 +97,7 @@
     "test-audit": "on",
     "test-driven-development": "name-only",
     "ticket-brief": "on",
+    "shell-yaml-check": "on",
     "update-config": "name-only",
     "using-git-worktrees": "name-only",
     "verification-before-completion": "name-only",
