@@ -207,13 +207,27 @@ manifest. Verify discovery in fresh Claude and Cursor sessions. Check a
 page-only question, a linked issue with conflicting guidance, a short link
 and an unavailable repository. Keep real examples on approved systems.
 
+## Local shell and YAML checks
+
+Ask `shell-yaml-check` to check selected shell scripts and plain YAML files
+before a commit. It reports ShellCheck warnings and errors, YAML parse
+errors and repeated scalar keys. It skips project configuration and never
+runs the scripts. Use rendered YAML for Helm. Project CI, chart rendering
+and Kubernetes schema validation remain separate checks.
+
+The bundled `scripts/check.py` reads one file on standard input with
+`shell` or `yaml` as its argument. Use Python 3 in isolated mode. Shell
+checks need a system ShellCheck, and YAML checks need PyYAML (available
+in the Agentbot virtual environment). A missing tool leaves that check
+unverified. Publish the skill and helper before releasing the manifest.
+
 ## Claude listing states
 
 Every listed skill's description is sent in every Claude session. The
 `skillOverrides` key in `cli/claude.settings.json` (merged by
 `cli-config apply`, `install` and `update`) sets each declared skill to `on`, `name-only`,
 `user-invocable-only` or `off` without editing the skill. Undeclared personal
-overrides survive. Agent-memory, pipeline triage, ticket brief, adapted brainstorming and text cleaning are
+overrides survive. Agent-memory, pipeline triage, ticket brief, shell and YAML checks, adapted brainstorming and text cleaning are
 explicitly on; co-council is user-invocable-only; native import-memory stays off. Building blocks that
 other skills call are `name-only`, so they stay callable. The overrides also
 cover Claude Code's built-in skills and the skills synced from the claude.ai
