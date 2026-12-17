@@ -622,6 +622,7 @@ class ShippedDesiredStateTests(unittest.TestCase):
         self.assertEqual({}, {k: v for k, v in overrides.items() if v not in states})
         self.assertEqual("on", overrides["agent-memory"])
         self.assertEqual("on", overrides["pipeline-triage"])
+        self.assertEqual("on", overrides["ticket-brief"])
         # Measured with /context on Claude Code 2.1.283: `plugin:skill` keys do
         # not reach plugins synced from claude.ai; only `anthropic-skills:` does.
         self.assertEqual(
