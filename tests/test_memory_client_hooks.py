@@ -158,6 +158,62 @@ class MemoryClientHookTests(WritesTestCase):
                 else:
                     self.assertEqual({}, repeated)
 
+    def test_tool_hooks_stay_quiet_after_start_and_compaction(self):
+        for client in ("claude", "codex"):
+            event = memory_client_hooks.CHECKPOINT_EVENTS[client]
+            for source in ("startup", "resume", "clear", "compact", "fork"):
+                with self.subTest(client=client, source=source):
+                    session = f"session-{source}"
+                    start = self.payload(client, "SessionStart")
+                    start.update(source=source, session_id=session)
+                    data = self.call(client, "SessionStart", start)
+                    self.assertIn("Agentbot memory data", json.dumps(data))
+                    self.assertIn(memory_session.REMINDER, json.dumps(data))
+                    receipts = self.config / "memory-sessions/receipts.json"
+                    before = receipts.read_bytes()
+                    for tool in ("one", "two"):
+                        payload = self.payload(client, event)
+                        payload.update(session_id=session, tool_use_id=tool)
+                        self.assertEqual({}, self.call(client, event, payload))
+                    self.assertEqual(before, receipts.read_bytes())
+
+    def test_tool_fallback_is_once_per_client_and_session(self):
+        for client in ("claude", "codex"):
+            event = memory_client_hooks.CHECKPOINT_EVENTS[client]
+            for session in ("first", "second"):
+                payload = self.payload(client, event)
+                payload["session_id"] = session
+                first = self.call(client, event, payload)
+                self.assertIn(memory_session.REMINDER, json.dumps(first))
+                payload["tool_use_id"] = "another"
+                self.assertEqual({}, self.call(client, event, payload))
+                start = self.payload(client, "SessionStart")
+                start["session_id"] = session
+                data = self.call(client, "SessionStart", start)
+                self.assertIn("Agentbot memory data", json.dumps(data))
+                self.assertIn(memory_session.REMINDER, json.dumps(data))
+
+    def test_quiet_hooks_validate_tool_ids_and_handle_unavailable_receipts(self):
+        for client in ("claude", "codex"):
+            event = memory_client_hooks.CHECKPOINT_EVENTS[client]
+            with patch.object(memory_session, "_record", side_effect=PermissionError):
+                self.assertEqual({}, self.call(client, event))
+                data = self.call(client, "SessionStart")
+                self.assertIn("Agentbot memory data", json.dumps(data))
+            self.assertIn(memory_session.REMINDER, json.dumps(self.call(client, event)))
+            payload = self.payload(client, event)
+            payload.pop("tool_use_id")
+            with self.assertRaises(memory.MemoryVaultError):
+                self.call(client, event, payload)
+
+    def test_cursor_distinct_tool_calls_keep_their_checkpoints(self):
+        self.call("cursor", "sessionStart")
+        for tool in ("one", "two"):
+            payload = self.payload("cursor", "postToolUse")
+            payload["tool_use_id"] = tool
+            data = self.call("cursor", "postToolUse", payload)
+            self.assertIn(memory_session.REMINDER, json.dumps(data))
+
     def test_transcript_and_tool_content_are_not_read_or_echoed(self):
         payload = self.payload("antigravity", "PreInvocation")
         payload.update({"transcriptPath": "/never/read", "prompt": "PRIVATE FIXTURE"})

@@ -121,10 +121,15 @@ def _valid_count(count: Any) -> bool:
     return type(count) is int and 0 < count < MAX_PROMPT_COUNT
 
 
-def _record(config_home: Path, key: str, client: str, kind: str) -> dict[str, Any]:
+def _record(
+    config_home: Path, key: str, client: str, kind: str, *, covered_by: tuple[str, ...] = ()
+) -> dict[str, Any]:
     with _locked(config_home) as directory:
         path = directory / "receipts.json"
         items = _load_items(path, RECEIPT_BYTES, _valid_receipt, "receipt")
+        for prior in covered_by:
+            if prior in items:
+                return {"id": prior, "state": "recorded", "duplicate": True}
         duplicate = key in items
         items.pop(key, None)
         items[key] = {
@@ -163,6 +168,7 @@ def _prepare(
     event_id: str,
     kind: str,
     include_memory: bool,
+    fallback_for: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if client not in memory_capture.CLIENTS:
         raise memory.MemoryVaultError("unsupported memory client")
@@ -181,11 +187,18 @@ def _prepare(
         return project["id"], data
 
     project, data = memory_read.consistent(vault, read)
-    key = hashlib.sha256(
-        json.dumps([str(vault.resolve()), project, client, session_id, kind, event_id]).encode()
-    ).hexdigest()
+    identity = [str(vault.resolve()), project, client, session_id]
+
+    def receipt_key(action: str, event: str) -> str:
+        return hashlib.sha256(json.dumps([*identity, action, event]).encode()).hexdigest()
+
+    key = receipt_key(kind, event_id)
+    # Check startup and the fallback atomically, without rewriting receipts on every tool.
+    covered_by: tuple[str, ...] = ()
+    if fallback_for:
+        covered_by = (key, *(receipt_key("recall", source) for source in fallback_for))
     try:
-        receipt = _record(config_home, key, client, kind)
+        receipt = _record(config_home, key, client, kind, covered_by=covered_by)
     except (OSError, ValueError, RecursionError, memory.MemoryVaultError):
         receipt = {"id": key, "state": "unrecorded", "duplicate": False}
     return data, receipt
@@ -227,6 +240,7 @@ def checkpoint(
     client: str,
     session_id: str,
     event_id: str,
+    fallback_for: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     _, receipt = _prepare(
         vault,
@@ -237,6 +251,7 @@ def checkpoint(
         event_id=event_id,
         kind="checkpoint",
         include_memory=False,
+        fallback_for=fallback_for,
     )
     return {
         "state": "prepared",

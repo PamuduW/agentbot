@@ -24,6 +24,7 @@ CHECKPOINT_EVENTS = {
 # Cursor's prompt hook still reaches the model after native /summarize.
 PROMPT_EVENTS = {"cursor": "beforeSubmitPrompt"}
 PROMPT_INTERVAL = 5
+START_SOURCES = ("startup", "resume", "clear", "compact", "fork")
 
 
 def events(client: str) -> tuple[str, ...]:
@@ -91,7 +92,7 @@ def adapt(
     session = memory_session._identifier(session)
     if event == START_EVENTS[client]:
         source = payload.get("source", "startup")
-        if source not in {"startup", "resume", "clear", "compact", "fork"}:
+        if source not in START_SOURCES:
             raise memory.MemoryVaultError("unsupported memory session source")
         result = memory_session.recall(
             vault, checkout, config_home, client=client, session_id=session, event_id=source
@@ -107,6 +108,7 @@ def adapt(
         )
         text = _memory_text(result["memory"])
     else:
+        fallback = client in {"claude", "codex"}
         if client == "antigravity":
             invocation = payload.get("invocationNum")
             if type(invocation) is not int or invocation < 0:
@@ -114,6 +116,8 @@ def adapt(
             key = str(invocation)
         else:
             key = memory_session._identifier(payload.get("tool_use_id"))
+            if fallback:
+                key = "session-fallback"
         event_id = hashlib.sha256(f"{event}:{key}".encode()).hexdigest()
         refreshed = (
             memory_session.recall(
@@ -122,8 +126,11 @@ def adapt(
             if client == "antigravity" else None
         )
         result = memory_session.checkpoint(
-            vault, checkout, config_home, client=client, session_id=session, event_id=event_id
+            vault, checkout, config_home, client=client, session_id=session, event_id=event_id,
+            fallback_for=START_SOURCES if fallback else (),
         )
+        if fallback and result["receipt"]["state"] == "unrecorded":
+            return {}
         text = result["reminder"]
         if refreshed is not None:
             text = _memory_text(refreshed["memory"]) + ("\n" + text if text else "")
