@@ -769,6 +769,7 @@ are also directly addressable:
 ```bash
 agentbot vscode status|seed|apply     # extensions and owned settings, per host
 agentbot cursor status|statusline     # the managed Cursor CLI statusline
+agentbot copy jira comment.md          # copy rich Markdown from WSL, then paste with Ctrl+V
 agentbot cli-config status|apply      # declared Claude, Codex, Cursor keys
 ```
 
@@ -1076,6 +1077,7 @@ See [Workspaces and rendering](docs/workspaces-and-rendering.md).
 - [Lifecycle and updates](docs/lifecycle-and-updates.md)
 - [VS Code](docs/vscode.md)
 - [Cursor statusline](docs/cursor-statusline.md)
+- [Copy formatted Markdown into Windows applications](docs/clipboard.md)
 - [Agent CLI configuration](docs/cli-config.md)
 - [Setup review](docs/setup-review.md)
 - [Validation](docs/validation.md)

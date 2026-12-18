@@ -193,6 +193,7 @@ sources:
       - shell-yaml-check
       - deployment-review
       - cloud-coach
+      - formatted-copy
 
   - id: gitlab-ci-official
     # GitLab's own CI/CD group ships this. Unlike the template stubs that used

@@ -506,6 +506,7 @@ Usage: ./install.sh <command> [args]
   boost status|setup|off     Inspect or manage Boost Claude/Codex/Cursor integration
   boost analyze SUMMARY     Preview manual analysis; --yes uses Codex quota once
   memory status|validate     Inspect or validate the private memory vault (read-only)
+  copy TARGET [FILE]         Copy Markdown to the Windows clipboard (or use --preview)
   cli-config status|apply    Merge the declared agent CLI configuration keys
   cursor status|statusline   Inspect or install the managed Cursor statusline
   vscode status|seed|apply   Reconcile VS Code extensions and owned settings
@@ -575,7 +576,7 @@ main() {
 		check_python_deps
 		run_cli "$cmd" "${@:2}"
 		;;
-	cli-config | cursor | vscode | setup-review)
+	copy | cli-config | cursor | vscode | setup-review)
 		check_python_deps
 		run_cli "$cmd" "${@:2}"
 		;;

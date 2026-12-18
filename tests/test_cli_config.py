@@ -626,6 +626,7 @@ class ShippedDesiredStateTests(unittest.TestCase):
         self.assertEqual("on", overrides["shell-yaml-check"])
         self.assertEqual("on", overrides["deployment-review"])
         self.assertEqual("on", overrides["cloud-coach"])
+        self.assertEqual("on", overrides["formatted-copy"])
         # Measured with /context on Claude Code 2.1.283: `plugin:skill` keys do
         # not reach plugins synced from claude.ai; only `anthropic-skills:` does.
         self.assertEqual(

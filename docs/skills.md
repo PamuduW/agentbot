@@ -239,6 +239,14 @@ Publish the skill on the source default branch before releasing the manifest.
 Verify a multi-platform match, an unknown runtime ID and a changed Service
 target port using synthetic inputs.
 
+## Formatted copy
+
+Ask `formatted-copy` to “Copy the previous answer for Jira” or “Copy the
+table for Excel”. The skill uses [agentbot copy](clipboard.md) with source
+Markdown and waits for a successful clipboard write before confirming.
+The operator pastes and submits the draft. Publish the skill before the
+manifest and refresh the Agentbot environment for the Markdown parser.
+
 ## Cloud coaching
 
 Ask `cloud-coach` to “Give me one due Kubernetes or EKS exercise” or
@@ -265,7 +273,7 @@ Every listed skill's description is sent in every Claude session. The
 `cli-config apply`, `install` and `update`) sets each declared skill to `on`, `name-only`,
 `user-invocable-only` or `off` without editing the skill. Undeclared personal
 overrides survive. Agent-memory, pipeline triage, ticket brief, shell and YAML checks,
-deployment review, cloud coaching, adapted brainstorming and text cleaning are
+deployment review, cloud coaching, formatted copy, adapted brainstorming and text cleaning are
 explicitly on; co-council is user-invocable-only; native import-memory stays off. Building blocks that
 other skills call are `name-only`, so they stay callable. The overrides also
 cover Claude Code's built-in skills and the skills synced from the claude.ai

@@ -41,6 +41,7 @@ class SkillsSourcesTests(unittest.TestCase):
         self.assertIn("shell-yaml-check", first_party.skills)
         self.assertIn("deployment-review", first_party.skills)
         self.assertIn("cloud-coach", first_party.skills)
+        self.assertIn("formatted-copy", first_party.skills)
 
         self.assertFalse(any(source.id == "graphify" for source in config.sources))
 
