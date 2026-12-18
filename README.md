@@ -650,6 +650,14 @@ workspace against the explicitly bound checkout and emits only the host's
 context envelope. It supports Claude/Codex `SessionStart`, Cursor `sessionStart`
 and Antigravity `SessionStart`. Checkpoint envelopes use Claude `PostToolUse`,
 Codex `PreToolUse`, Cursor `postToolUse` and Antigravity `PreInvocation`.
+
+Claude and Codex receive a reminder with every startup, resume, clear, fork
+or compaction brief. Their tool hooks stay quiet while the corresponding
+receipt is available. If startup was missed, the first tool can supply one
+fallback reminder per project, client and session. Receipt eviction can allow
+another fallback. If receipt storage is unavailable the tool hook stays quiet
+and startup recall still works. Explicit CLI checkpoints keep their event IDs.
+
 Antigravity's per-invocation hook also reads a fresh local brief, bounded by
 the usual 800-token brief budget, before each model invocation.
 This refresh does not depend on a post-compaction event or an MCP tool call.
