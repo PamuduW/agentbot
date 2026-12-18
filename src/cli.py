@@ -12,6 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from . import clipboard
 from .atomic_io import write_text_atomic
 from .boost import BoostIntegration
 from .boot_memory import add_arguments as add_boot_memory_arguments
@@ -134,6 +135,8 @@ def main() -> int:
 
 
 def _requires_raw_stdout(argv: tuple[str, ...]) -> bool:
+    if "copy" in argv and "--preview" in argv:
+        return True
     return any(
         argv[index : index + 2] in {("mcp", "serve"), ("memory", "serve")}
         for index in range(len(argv) - 1)
@@ -194,6 +197,12 @@ def _handle_status(context: CommandContext) -> int:
 def _handle_global(context: CommandContext) -> int:
     context.lifecycle.render_global()
     return 0
+
+
+def _handle_copy(context: CommandContext) -> int:
+    args = context.args
+    path = None if args.file == "-" else caller_path(args.file)
+    return clipboard.copy(args.target, path, dedent=args.dedent, preview=args.preview)
 
 
 def _handle_doctor(context: CommandContext) -> int:
@@ -1871,6 +1880,7 @@ def _handle_skills(context: CommandContext) -> int:
 COMMAND_HANDLERS: dict[str, Callable[[CommandContext], int]] = {
     "status": _handle_status,
     "global": _handle_global,
+    "copy": _handle_copy,
     "doctor": _handle_doctor,
     "graphify": _handle_graphify,
     "boost": _handle_boost,
@@ -1894,6 +1904,14 @@ COMMAND_HANDLERS: dict[str, Callable[[CommandContext], int]] = {
 
 
 def _add_agent_cli_parsers(subparsers: argparse._SubParsersAction) -> None:
+    copy_parser = subparsers.add_parser("copy", allow_abbrev=False, help="Copy formatted Markdown to Windows")
+    copy_parser.add_argument("target", choices=clipboard.TARGETS)
+    copy_parser.add_argument("file", nargs="?", default="-", help="UTF-8 source, default stdin")
+    copy_parser.add_argument(
+        "--dedent", action="store_true", help="Remove shared leading indentation"
+    )
+    copy_parser.add_argument("--preview", action="store_true", help="Print output without copying")
+
     cli_config = subparsers.add_parser("cli-config", help="Manage agent CLI configuration")
     cli_config_sub = cli_config.add_subparsers(dest="cli_config_command")
     cli_config_sub.add_parser("status", help="Preview CLI config changes without writing")

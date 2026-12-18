@@ -439,6 +439,7 @@ class CliTests(unittest.TestCase):
                 # Read-only Azure through the token broker (2026-12-09).
                 "azure",
                 "memory",
+                "copy",
                 "cli-config",
                 "cursor",
                 "setup-review",

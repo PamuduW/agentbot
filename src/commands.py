@@ -505,6 +505,26 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
+        "copy",
+        "agentbot copy TARGET [FILE] [--dedent] [--preview]",
+        "mutating",
+        "Copy Markdown as rich HTML, source text or an Excel table in WSL.",
+        (
+            option(
+                "TARGET",
+                "jira, confluence, teams, outlook, word, html, plain, markdown, gitlab, bitbucket, obsidian, chat or excel",
+                "required",
+            ),
+            option("FILE", "UTF-8 source file or - for stdin.", "stdin"),
+            option("--dedent", "Remove common leading indentation.", "off"),
+            option("--preview", "Print rendered output without copying.", "off"),
+        ),
+        "Replaces the Windows clipboard unless previewing. Never posts the content.",
+        ("agentbot copy jira comment.md", "agentbot copy confluence page.md --preview"),
+        ("help",),
+        ("copy",),
+    ),
+    CommandSpec(
         "cli-config",
         "agentbot cli-config status|apply",
         "mutating",
