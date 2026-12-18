@@ -16,7 +16,7 @@ from unittest.mock import patch
 from src import memory
 from src import memory_retrieve as retrieve
 from tests.support import run_cli_main
-from tests.test_memory import FAKE_GITHUB_TOKEN, VaultFixture, _tree_digest, note, v3
+from tests.test_memory import FAKE_GITHUB_TOKEN, VaultFixture, _tree_digest, note, v3, v3_vault
 
 TODAY = date(2026, 9, 30)
 HOT = "hot"
@@ -365,6 +365,46 @@ class BriefTests(RetrieveTestCase):
 
 
 class BriefLeadTests(unittest.TestCase):
+    def test_short_reserves_leave_room_for_a_longer_preference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = v3_vault(Path(tmp) / "v")
+            with (vault.root / "core/user/preferences.md").open("a") as stream:
+                stream.write("word " * 170 + "Keep the changelog concise.\n")
+            result = retrieve.brief(vault.root, retrieve.Request(project="alpha"), today=TODAY)
+            self.assertIn("Keep the changelog concise.", result.text)
+            self.assertLessEqual(result.tokens, 800)
+
+    def test_crowded_brief_keeps_preferences_context_and_lesson_in_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = v3_vault(Path(tmp) / "v")
+            entries = {
+                "core/user/preferences.md": "Prefer focused diffs.",
+                "core/user/profile.md": "Newer profile.",
+                "core/decisions/2026-09-27-shared.md": "Shared decision.",
+                "projects/alpha/active-context.md": "Finish the renderer.",
+                "projects/alpha/lessons/2026-09-27-l.md": "Rebuild the cache.",
+            }
+            for path, lead in entries.items():
+                file = vault.root / path
+                with file.open("a") as stream:
+                    stream.write(lead + " Details." * 200 + "\n")
+            profile = vault.root / "core/user/profile.md"
+            profile.write_text(profile.read_text().replace("2026-09-27", "2026-09-29"))
+            self.assertEqual([], memory.validate(vault.root).findings)
+            req = retrieve.Request(project="alpha")
+            result = retrieve.brief(vault.root, req, today=TODAY)
+            for path, lead in entries.items():
+                if path != "core/user/profile.md":
+                    self.assertIn(lead, result.text)
+                    self.assertIn(path, result.text)
+            self.assertLessEqual(result.tokens, 800)
+            self.assertEqual(result.tokens, retrieve.estimate_tokens(result.text))
+            eligible, _ = retrieve.candidates(vault.root, req, today=TODAY)
+            self.assertEqual(len(eligible), len(result.items) + result.omitted)
+            unscoped = retrieve.brief(vault.root, retrieve.Request(), today=TODAY)
+            self.assertNotIn("projects/alpha/", unscoped.text)
+            self.assertIn("Prefer focused diffs.", unscoped.text)
+
     def test_the_brief_reads_past_a_one_line_preamble(self) -> None:
         # 2026-09-29: the preferences record opens with one sentence, and the
         # brief showed that sentence and none of the preferences under it.

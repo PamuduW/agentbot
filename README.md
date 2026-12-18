@@ -720,7 +720,11 @@ bad request (an overlong query, a path outside scope) is refused as `refused`,
 never reported as a broken vault. A record over about 400 tokens is still
 written, with advice to split it into one record per idea. `brief` prints a disposable Markdown brief of 800 tokens by default
 and at most 1,200 (four characters per token), with the project slice capped
-at 65%.
+at 65%. Within the recent pools the brief gives a global preference and
+the current project's active context priority over newer records. It also
+reserves room for the newest project lesson and a shared record. Long entries
+share the available space after shorter entries fit. A small budget can still
+omit records. Use `memory show PATH` to read a shortened entry in full.
 
 Optional sync failures do not prevent `search`, `show`, or `brief` from reading
 a consistent local view. Their JSON output includes `refresh` with `state`

@@ -64,6 +64,8 @@ HOT_LIMITS = {"global": 32, "shared": 48, "project": 64}
 BRIEF_DEFAULT_TOKENS = 800
 BRIEF_MAX_TOKENS = 1_200
 BRIEF_ITEM_TOKENS = 300
+# Below this share prefer fewer readable entries over header-only snippets.
+BRIEF_MIN_SHARE = 100
 PROJECT_SHARE = 0.65
 DUPLICATE_SIMILARITY = 0.8
 
@@ -437,8 +439,10 @@ def _lead(root: Path, record: Record, limit_tokens: int) -> str:
         for line in _body(root, record).split("\n")
         if (stripped := line.strip()) and not stripped.startswith("#")
     ]
-    text = " ".join(lines)
-    limit = limit_tokens * 4
+    return _truncate_lead(" ".join(lines), limit_tokens * 4)
+
+
+def _truncate_lead(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     cut = text[:limit].rsplit(" ", 1)[0].rstrip()
@@ -452,6 +456,27 @@ def _item_text(root: Path, hit: Hit) -> str:
     lead = _lead(root, record, BRIEF_ITEM_TOKENS - 40)
     line = f"- **{record.title}** ({kind_of(record)}, {record.date}, {where}){labels} `{record.id or record.path}` {record.path}"
     return line + (f"\n  {lead}" if lead else "")
+
+
+def _reserve_limit(costs: list[int], budget: int) -> int:
+    """Charge short entries first, then split the remaining room among long ones."""
+    for index, cost in enumerate(sorted(costs)):
+        share = budget // (len(costs) - index)
+        if cost > share:
+            return max(BRIEF_MIN_SHARE, share)
+        budget -= cost
+    return max(costs, default=0)
+
+
+def _fit_reserved(text: str, allowance: int) -> str:
+    """Keep provenance intact and leave one token for the entry separator."""
+    if estimate_tokens(text) + 1 <= allowance:
+        return text
+    line, separator, lead = text.partition("\n  ")
+    room = (allowance - 1) * 4 - len(line) - len(separator) - len(" …")
+    if room <= 0 or not lead:
+        return text
+    return line + separator + _truncate_lead(lead, room)
 
 
 def brief(
@@ -475,20 +500,35 @@ def brief(
     project_used = 0
     chosen: list[tuple[Hit, str]] = []
     omitted = 0
-    # The same reserves as search, newest first within each pool; then the
-    # rest in date order, with the project slice capped.
+    # Stable sorts preserve recency within each priority.
     for hits in by_pool.values():
         hits.sort(key=lambda hit: (hit.record.date, hit.record.path), reverse=True)
-    # The current project's active context leads its share (stable sort).
+    by_pool.get("global", []).sort(key=lambda hit: hit.record.type != "preference")
     by_pool.get("project", []).sort(key=lambda hit: hit.record.type != "context")
     order = _reserved(by_pool)
+    for hit in by_pool.get("project", []):
+        if hit.record.type == "lesson":
+            if hit not in order:
+                order.append(hit)
+            break
+    reserved = [_item_text(root, hit) for hit in order]
+    costs = [estimate_tokens(text) + 1 for text in reserved]
+    project_costs = [
+        cost for hit, cost in zip(order, costs, strict=True) if hit.pool in {"project", "other"}
+    ]
+    limit = _reserve_limit(costs, budget - used)
+    project_limit = min(limit, _reserve_limit(project_costs, project_cap))
     rest = [hit for hits in by_pool.values() for hit in hits if hit not in order]
     rest.sort(key=lambda hit: (hit.record.date, hit.record.path), reverse=True)
     order.extend(rest)
-    for hit in order:
-        text = _item_text(root, hit)
-        cost = estimate_tokens(text) + 1
+    for index, hit in enumerate(order):
         in_project = hit.pool in {"project", "other"}
+        if index < len(reserved):
+            allowance = project_limit if in_project else limit
+            text = _fit_reserved(reserved[index], allowance)
+        else:
+            text = _item_text(root, hit)
+        cost = estimate_tokens(text) + 1
         if used + cost > budget or (in_project and project_used + cost > project_cap):
             omitted += 1
             continue
