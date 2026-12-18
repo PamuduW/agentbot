@@ -35,6 +35,7 @@
     "claude-api": "name-only",
     "claudex-loop": "name-only",
     "clean-user-facing-text": "on",
+    "cloud-coach": "on",
     "co-council": "user-invocable-only",
     "code-review": "name-only",
     "codebase-design": "name-only",

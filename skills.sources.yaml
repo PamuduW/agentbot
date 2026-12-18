@@ -192,6 +192,7 @@ sources:
       - ticket-brief
       - shell-yaml-check
       - deployment-review
+      - cloud-coach
 
   - id: gitlab-ci-official
     # GitLab's own CI/CD group ships this. Unlike the template stubs that used

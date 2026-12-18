@@ -239,6 +239,25 @@ Publish the skill on the source default branch before releasing the manifest.
 Verify a multi-platform match, an unknown runtime ID and a changed Service
 target port using synthetic inputs.
 
+## Cloud coaching
+
+Ask `cloud-coach` to “Give me one due Kubernetes or EKS exercise” or
+“Practise GKE workload identity”. The skill uses synthetic cases offline.
+It does not create clusters, use cloud credentials or update course records.
+
+From the installed skill directory, run `python3 -I scripts/review.py status`
+to see the local schedule or `python3 -I scripts/review.py next` for a prompt.
+Add `--include-gke` to include optional Google Cloud cases. The agent can
+record a graded attempt after the learner's response. Reviewing early
+does not advance the schedule. Ask for untracked practice to avoid writes.
+
+Progress stays in `$XDG_STATE_HOME/cloud-coach/progress.json` (default
+`~/.local/state/cloud-coach/progress.json`). Clients using the same local
+state directory share the schedule. Only scores, counters and dates are
+stored. There is no cross-device sync. On a blocked write, continue in chat
+and report that progress was not saved. The helper needs Python 3.10+ on
+Linux or WSL. Publish the bundled cases and helper before the manifest.
+
 ## Claude listing states
 
 Every listed skill's description is sent in every Claude session. The
@@ -246,7 +265,7 @@ Every listed skill's description is sent in every Claude session. The
 `cli-config apply`, `install` and `update`) sets each declared skill to `on`, `name-only`,
 `user-invocable-only` or `off` without editing the skill. Undeclared personal
 overrides survive. Agent-memory, pipeline triage, ticket brief, shell and YAML checks,
-deployment review, adapted brainstorming and text cleaning are
+deployment review, cloud coaching, adapted brainstorming and text cleaning are
 explicitly on; co-council is user-invocable-only; native import-memory stays off. Building blocks that
 other skills call are `name-only`, so they stay callable. The overrides also
 cover Claude Code's built-in skills and the skills synced from the claude.ai
