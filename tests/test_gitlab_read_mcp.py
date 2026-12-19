@@ -266,6 +266,46 @@ class RedactionTests(unittest.TestCase):
 
 
 class GitLabStartupTests(unittest.TestCase):
+    def test_running_server_rechecks_rotation_permissions_removal_and_override(self) -> None:
+        from src import gitlab_read_mcp, gitlab_token
+
+        first, second = "a" * 32, "b" * 32
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(gitlab_read_mcp, "run_gitlab_stdio", new_callable=AsyncMock) as run,
+            patch.object(gitlab_read_mcp.GitLabReadClient, "project", autospec=True) as project,
+        ):
+            home = Path(directory) / "agentbot"
+            path = gitlab_token.write(home, first)
+            gitlab_read_mcp.main([], config_home=home)
+            facade = run.call_args.args[0]
+            project.return_value = {}
+
+            def read_project():
+                asyncio.run(facade.call_tool("gitlab_project", {"project_id": "1"}))
+
+            read_project()
+            self.assertTrue(project.call_args.args[0].token == first)
+            gitlab_token.write(home, second)
+            read_project()
+            self.assertTrue(project.call_args.args[0].token == second)
+
+            path.chmod(0o644)
+            with self.assertRaises(MCPError):
+                read_project()
+            path.unlink()
+            with self.assertRaises(MCPError):
+                read_project()
+            self.assertEqual(2, project.call_count)
+
+            gitlab_token.write(home, first)
+            read_project()
+            self.assertTrue(project.call_args.args[0].token == first)
+            os.environ[gitlab_token.TOKEN_KEY] = second
+            read_project()
+            self.assertTrue(project.call_args.args[0].token == second)
+
     def test_fresh_process_loads_saved_token_without_export(self) -> None:
         from src import gitlab_token
 
