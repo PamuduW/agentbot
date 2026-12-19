@@ -178,6 +178,30 @@ class McpServiceTests(unittest.TestCase):
             self.assertEqual(1, rc)
             self.assertIn("managed-drift", stdout)
 
+    def test_profile_reads_only_config_and_suppresses_drift_details(self) -> None:
+        self.write_catalog(credential_mode="bearer_env")
+        self.service.setup(("docs",), ("codex",), confirmed=True)
+        config = self.paths.codex_home / "config.toml"
+        state = self.paths.mcp_state_file
+        before = config.read_bytes(), state.read_bytes()
+        command = ["agentbot", "mcp", "profile", "personal", "--client", "codex"]
+        with (
+            patch("src.cli.default_paths", return_value=self.paths),
+            patch.object(McpService, "_local_credential", side_effect=AssertionError),
+            patch.object(McpService, "plan_off", side_effect=AssertionError),
+        ):
+            rc, stdout, stderr = run_cli_main(command)
+            self.assertEqual((0, ""), (rc, stderr))
+            self.assertIn("Unclassified: docs", stdout)
+            self.assertEqual(before, (config.read_bytes(), state.read_bytes()))
+
+            config.write_text("", encoding="utf-8")
+            rc, stdout, stderr = run_cli_main(command)
+            self.assertEqual((1, ""), (rc, stdout))
+            self.assertIn("agentbot mcp status --config-only", stderr)
+            self.assertNotIn(str(config), stderr)
+            self.assertEqual((b"", before[1]), (config.read_bytes(), state.read_bytes()))
+
     def test_config_only_groups_clients_but_keeps_conflicts_visible(self) -> None:
         self.write_catalog()
         self.service.setup(("docs",), ("claude", "codex"), confirmed=True)

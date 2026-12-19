@@ -235,13 +235,15 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "mcp",
-        "agentbot mcp catalog|status|plan|setup|off|restore",
+        "agentbot mcp catalog|status|profile|plan|setup|off|restore",
         "mutating",
         "Inspect or explicitly manage validated MCP servers for Claude, Codex, Cursor, and Antigravity.",
         (
             option("catalog", "List validated candidates without contacting them.", "read-only"),
             option("status --config-only", "Group client registrations without credential checks.", "offline"),
             option("status [--live]", "Inspect ownership and configuration; live checks are unavailable.", "offline"),
+            option("profile NAME", "Compare personal, work or cloud-lab registrations.", "offline"),
+            option("--client CLIENT", "Limit the profile to one client and show a preview command when relevant.", "optional"),
             option("plan [--off]", "Preview setup or a persistent exclusion.", "explicit"),
             option("--select ID...", "Choose one or more catalog IDs.", "required"),
             option(
@@ -256,12 +258,14 @@ COMMANDS: tuple[CommandSpec, ...] = (
         (
             "agentbot mcp catalog",
             "agentbot mcp status",
+            "agentbot mcp profile personal --client codex",
             "agentbot mcp plan --select github --targets claude codex",
         ),
         ("doctor", "status"),
         (
             "mcp catalog",
             "mcp status",
+            "mcp profile",
             "mcp plan",
             "mcp setup",
             "mcp off",
