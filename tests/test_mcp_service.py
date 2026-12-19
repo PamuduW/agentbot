@@ -82,6 +82,44 @@ class McpServiceTests(unittest.TestCase):
         self.assertFalse(report.live)
         self.assertEqual(before, tuple(self.paths.root.parent.rglob("*")))
 
+    def test_config_only_reports_registrations_without_credential_checks(self) -> None:
+        self.write_catalog(credential_mode="bearer_env")
+        self.service.setup(("docs",), ("codex",), confirmed=True)
+        command = ["agentbot", "mcp", "status", "--config-only", "--json"]
+        config = self.paths.codex_home / "config.toml"
+        before = config.read_bytes()
+        with (
+            patch("src.cli.default_paths", return_value=self.paths),
+            patch.object(McpService, "_local_credential", side_effect=AssertionError),
+        ):
+            rc, stdout, stderr = run_cli_main(command)
+            self.assertEqual((0, ""), (rc, stderr))
+            items = {row["client"]: row for row in json.loads(stdout)["items"]}
+            self.assertEqual("configured", items["codex"]["status"])
+            self.assertIn("credentials unchecked", items["codex"]["detail"])
+            self.assertEqual("not-selected", items["cursor"]["status"])
+            self.assertEqual(before, config.read_bytes())
+
+            config.write_text("", encoding="utf-8")
+            rc, stdout, _ = run_cli_main(command)
+            self.assertEqual(1, rc)
+            self.assertIn("managed-drift", stdout)
+
+    def test_config_only_groups_clients_but_keeps_conflicts_visible(self) -> None:
+        self.write_catalog()
+        self.service.setup(("docs",), ("claude", "codex"), confirmed=True)
+        self.paths.cursor_home.mkdir(exist_ok=True)
+        (self.paths.cursor_home / "mcp.json").write_text(
+            '{"mcpServers":{"agentbot_docs":{"command":"manual"}}}', encoding="utf-8"
+        )
+        with patch("src.cli.default_paths", return_value=self.paths):
+            rc, stdout, _ = run_cli_main(["agentbot", "mcp", "status", "--config-only"])
+        self.assertEqual(1, rc)
+        self.assertIn("claude, codex", stdout)
+        self.assertIn("cursor/docs", stdout)
+        self.assertIn("unmanaged-conflict", stdout)
+        self.assertIn("live access unchecked", stdout)
+
     def test_live_status_refuses_to_mislabel_static_checks(self) -> None:
         self.write_catalog()
         with self.assertRaisesRegex(ValueError, "live MCP status.*unavailable"):

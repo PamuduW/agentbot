@@ -54,12 +54,12 @@ class McpService:
     def catalog(self) -> McpCatalog:
         return load_mcp_catalog(self.paths.mcp_catalog_file)
 
-    def status(self, *, live: bool = False) -> McpStatusReport:
+    def status(self, *, live: bool = False, config_only: bool = False) -> McpStatusReport:
         if live:
             raise ValueError("live MCP status checks are unavailable; omit --live for static status")
-        return self._static_status()
+        return self._static_status(config_only=config_only)
 
-    def _static_status(self) -> McpStatusReport:
+    def _static_status(self, *, config_only: bool = False) -> McpStatusReport:
         live = False
         catalog = self.catalog()
         state = self.state_store.load()
@@ -115,6 +115,9 @@ class McpService:
                 elif entry_fingerprint(native) != record.rendered_fingerprint:
                     status = "managed-drift"
                     detail = "owned entry differs from the last Agentbot render"
+                elif config_only:
+                    status = "configured"
+                    detail = "owned configuration matches, credentials unchecked"
                 else:
                     missing = tuple(
                         name for name in entry.credential.environment if name not in self.environ

@@ -1757,15 +1757,33 @@ def print_mcp_catalog(catalog: McpCatalog, *, json_output: bool = False) -> None
     print_table(rows, headers=("server", "contract", "eligibility"), wrap_details=True)
 
 
-def print_mcp_status(report: McpStatusReport, *, json_output: bool = False) -> None:
+def print_mcp_status(
+    report: McpStatusReport, *, json_output: bool = False, config_only: bool = False
+) -> None:
     if json_output:
         print(json.dumps(asdict(report), indent=2, sort_keys=True))
         return
     print_header("MCP status", "Agentbot › MCP › Status")
+    if config_only:
+        print("  Managed registrations only. Credentials and live access unchecked.")
     selected = tuple(item for item in report.items if item.status != "not-selected")
     if not selected:
         print("  No MCP servers are selected or managed.")
         return
+    if config_only:
+        clients: dict[str, list[str]] = {}
+        for item in selected:
+            if item.status == "configured":
+                clients.setdefault(item.catalog_id, []).append(item.client)
+        if clients:
+            print_table(
+                [(name, ", ".join(group), "info") for name, group in sorted(clients.items())],
+                headers=("service", "configured clients", "result"),
+                wrap_details=True,
+            )
+        selected = tuple(item for item in selected if item.status != "configured")
+        if not selected:
+            return
     print_table(
         [
             (

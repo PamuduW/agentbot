@@ -798,6 +798,18 @@ input is masked, and normal output shows only a fingerprint.
 `agentbot mcp status` reports configuration state. `--live` is refused until
 real live admission checks are implemented; static status is not live acceptance.
 
+For a quick inventory, run `agentbot mcp status --config-only`. It groups
+matching managed registrations by service and shows which clients have
+them. Conflicts and drift appear separately and still return a nonzero
+exit code. Add `--json` for individual entries including unselected pairs.
+A matching entry has status `configured` in this mode.
+
+This reads the catalog, ownership state and native client configurations.
+It skips credential resolution and Azure broker checks. A registration
+does not establish that a service is enabled, authenticated or reachable.
+Unrelated manual servers, plugins and project-specific settings are outside
+this report. The command leaves all registrations unchanged.
+
 Agentbot provides a provider-neutral MCP control plane for Claude Code, Codex
 CLI, and Cursor CLI, with Antigravity CLI (`~/.gemini/config/mcp_config.json`)
 as an optional fourth client. `mcp/catalog.json` is its manifest, the way
