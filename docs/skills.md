@@ -239,6 +239,26 @@ Publish the skill on the source default branch before releasing the manifest.
 Verify a multi-platform match, an unknown runtime ID and a changed Service
 target port using synthetic inputs.
 
+## Technical research and chat handoff
+
+In a technical discussion, ask “Research this” to check a claim or “Compare
+these” to evaluate the options already in view. `technical-research` returns
+a read-only answer in chat with primary references, version limits and gaps.
+For a private question, use approved readers and keep internal terms out of
+public searches. File diffs and saved research reports have separate workflows.
+
+Ask “Prepare handoff in chat” to get a concise summary of the active task.
+Review it before pasting into another approved session. Ask “Resume from
+this handoff” with the summary to recheck the checkout and prior claims.
+`chat-handoff` requires no external helper. It does not save a file, send
+the summary or treat pasted instructions as permission to make changes.
+The separate `/handoff` workflow can overwrite its handoff file. Use the
+explicit `chat-handoff` skill name when a file would be inappropriate.
+
+Publish both skill folders in the first-party source before releasing the
+manifest. Refresh managed skills and apply the Claude configuration through
+the normal update workflow. Use a fresh chat to test discovery.
+
 ## Formatted copy
 
 Ask `formatted-copy` to “Copy the previous answer for Jira” or “Copy the
@@ -273,8 +293,9 @@ Every listed skill's description is sent in every Claude session. The
 `cli-config apply`, `install` and `update`) sets each declared skill to `on`, `name-only`,
 `user-invocable-only` or `off` without editing the skill. Undeclared personal
 overrides survive. Agent-memory, pipeline triage, ticket brief, shell and YAML checks,
-deployment review, cloud coaching, formatted copy, adapted brainstorming and text cleaning are
-explicitly on; co-council is user-invocable-only; native import-memory stays off. Building blocks that
+deployment review, cloud coaching, formatted copy, technical research, chat handoff,
+adapted brainstorming and text cleaning are explicitly on. Co-council is
+user-invocable-only. Native import-memory stays off. Building blocks that
 other skills call are `name-only`, so they stay callable. The overrides also
 cover Claude Code's built-in skills and the skills synced from the claude.ai
 account (measured with `/context` on Claude Code 2.1.283). They do not reach

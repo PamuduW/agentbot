@@ -37,6 +37,8 @@
     "clean-user-facing-text": "on",
     "cloud-coach": "on",
     "formatted-copy": "on",
+    "technical-research": "on",
+    "chat-handoff": "on",
     "co-council": "user-invocable-only",
     "code-review": "name-only",
     "codebase-design": "name-only",
