@@ -238,7 +238,7 @@ def _mcp_status_detail(catalog_count: int, managed_count: int) -> str:
     number means.
     """
     if not catalog_count:
-        return "no reviewed servers in the catalog"
+        return "no pairs eligible for automatic registration"
     if not managed_count:
         return f"none registered of {catalog_count} available"
     return f"{managed_count} registered of {catalog_count} available"
@@ -428,7 +428,7 @@ def _mcp_row(outcome) -> tuple[str, str, str]:
     pending = len(outcome.admitted)
     current = len(outcome.current)
     if not pending and not current:
-        return ("MCP servers", "no reviewed servers in the catalog", "ok")
+        return ("MCP servers", "no pairs eligible for automatic registration", "ok")
     if pending and outcome.applied:
         return ("MCP servers", f"{pending} registered, {current} already current", "installed")
     # Absent and not written: the component was deselected, so the row says
@@ -1808,7 +1808,7 @@ def print_mcp_plan(plan: McpPlan, *, json_output: bool = False) -> None:
             (
                 f"{item.client}/{item.catalog_id}",
                 f"{item.action}: {item.state}",
-                "check" if item.state in {"absent", "owned"} else "error",
+                "check" if item.state in {"absent", "owned", "excluded"} else "error",
             )
             for item in plan.items
         ],

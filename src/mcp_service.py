@@ -87,8 +87,12 @@ class McpService:
                             )
                         )
                     continue
+                excluded = (entry.id, client) in state.excluded
                 destination = self._client_destination(client)
-                if record is None and not destination.exists() and not destination.is_symlink():
+                if (
+                    not excluded and record is None
+                    and not destination.exists() and not destination.is_symlink()
+                ):
                     items.append(
                         self._item(entry.id, client, entry.name, "not-selected", "not selected")
                     )
@@ -102,7 +106,10 @@ class McpService:
                         self._item(entry.id, client, entry.name, "config-invalid", str(error))
                     )
                     continue
-                if record is None:
+                if excluded and native is None:
+                    status = "excluded"
+                    detail = "automatic registration disabled"
+                elif record is None:
                     status = "unmanaged-conflict" if native is not None else "not-selected"
                     detail = (
                         "matching name exists without Agentbot ownership"
@@ -162,6 +169,7 @@ class McpService:
         from .antigravity import antigravity_present
         from .mcp_filter import resolve_executable
 
+        excluded = self.state_store.load().excluded
         include_antigravity = antigravity_present(self.paths)
         groups: dict[tuple[str, ...], list[str]] = {}
         for entry in self.catalog().entries:
@@ -176,6 +184,7 @@ class McpService:
                     contract.client
                     for contract in entry.clients
                     if contract.enabled
+                    and (entry.id, contract.client) not in excluded
                     and (include_antigravity or contract.client != "antigravity")
                 )
             )
@@ -202,8 +211,8 @@ class McpService:
 
         # One plan per group of entries sharing a client set: Antigravity is
         # enabled per entry, so not every entry reaches every client.
-        plans = tuple((ids, clients, self.plan(ids, clients)) for ids, clients in groups)
-        items = tuple(item for _, _, plan in plans for item in plan.items)
+        plans = tuple(self.plan(ids, clients) for ids, clients in groups)
+        items = tuple(item for plan in plans for item in plan.items)
         admitted = tuple((item.catalog_id, item.client) for item in items if item.state == "absent")
         current = tuple((item.catalog_id, item.client) for item in items if item.state == "owned")
         blocked = tuple(
@@ -225,10 +234,12 @@ class McpService:
                 admitted=admitted, current=current, blocked=blocked, retired=retired
             )
 
+        from .mcp_reconcile import apply_mcp_plan
+
         operation_id = None
-        for ids, clients, plan in plans:
+        for plan in plans:
             if any(item.state == "absent" for item in plan.items):
-                operation_id = self.setup(ids, clients, confirmed=True)
+                operation_id = apply_mcp_plan(self._context(), plan)
         return McpInstallOutcome(
             admitted=admitted,
             current=current,

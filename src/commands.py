@@ -242,12 +242,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
             option("catalog", "List validated candidates without contacting them.", "read-only"),
             option("status --config-only", "Group client registrations without credential checks.", "offline"),
             option("status [--live]", "Inspect ownership and configuration; live checks are unavailable.", "offline"),
-            option("plan", "Preview exact changes.", "explicit"),
+            option("plan [--off]", "Preview setup or a persistent exclusion.", "explicit"),
             option("--select ID...", "Choose one or more catalog IDs.", "required"),
             option(
                 "--targets CLIENT...", "Choose Claude, Codex, Cursor, or Antigravity.", "required"
             ),
-            option("setup|off --yes", "Apply or remove owned entries.", "confirmation required"),
+            option("setup|off --yes", "Enable entries or keep them off across updates.", "confirmation required"),
             option(
                 "restore ID --yes", "Restore one complete guarded backup.", "confirmation required"
             ),

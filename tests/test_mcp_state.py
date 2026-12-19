@@ -56,6 +56,20 @@ class McpStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate managed MCP key"):
             self.store.replace(McpState(version=1, managed=(record, record)))
 
+    def test_legacy_state_and_exclusion_validation(self) -> None:
+        self.write_raw({"version": 1, "managed": []})
+        self.assertFalse(self.store.load().excluded)
+        pair = ["docs", "claude"]
+        for invalid in (None, {}, [pair, pair], [42], [["bad id", "codex"]], [["docs", "bad"]]):
+            self.path.write_text(json.dumps({"version": 1, "managed": [], "excluded": invalid}))
+            with self.assertRaises(ValueError):
+                self.store.load()
+        self.path.write_text(json.dumps({
+            "version": 1, "managed": [self.record().to_dict()], "excluded": [pair],
+        }))
+        with self.assertRaises(ValueError):
+            self.store.load()
+
     def test_unsupported_version_fails_closed(self) -> None:
         self.write_raw({"version": 2, "managed": []})
         with self.assertRaisesRegex(ValueError, "unsupported MCP state version: 2"):
