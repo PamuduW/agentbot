@@ -846,12 +846,20 @@ an argument vector, and is only ever reported by fingerprint. Nothing else is
 stored beside it: every facade tool takes `project_id` as a call argument, so
 what may be read is decided by the token's own access.
 
-Startup and `agentbot mcp status` use the same credential lookup. A non-empty
+Each GitLab tool call and `agentbot mcp status` use the same credential lookup. A non-empty
 `GITLAB_MCP_READ_TOKEN` overrides the saved token; an unset or empty variable
 uses the saved file, so a fresh session needs no manual export. An invalid
 explicit value or an unsafe saved file is refused without showing its contents.
 Without a usable token the server still starts and lists its tools; each call
 fails with that sanitized error until a token is saved, with no client restart.
+Replacing the saved token takes effect on the next call. Removing it or
+making its permissions unsafe blocks subsequent reads. A call already in
+progress keeps its original credential through pagination and retries.
+These changes apply when no environment override is set. If an older shell
+exported the saved value, unset `GITLAB_MCP_READ_TOKEN` in the launcher
+and restart the client from that shell. Restart the server when switching
+GitLab instances. Its HTTPS origin is fixed at startup.
+
 The file must have mode `0600` and its directory mode `0700`. Status checks
 credential configuration locally; they do not verify access with GitLab.
 Claude, Cursor and Antigravity inherit optional environment overrides. Codex

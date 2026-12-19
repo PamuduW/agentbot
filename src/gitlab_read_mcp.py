@@ -300,13 +300,11 @@ class GitLabReadMcp:
 
     @property
     def client(self) -> object:
-        # Loaded on first use and kept, so a server started before the token
-        # was saved picks it up without a client restart.
-        if self._client is None and self._load_client is not None:
-            self._client = self._load_client()
-        if self._client is None:
+        # Keep one credential per tool call, including pagination and retries.
+        client = self._load_client() if self._load_client is not None else self._client
+        if client is None:
             raise TokenError("The GitLab read token is not loaded")
-        return self._client
+        return client
 
     def tools(self) -> tuple[Tool, ...]:
         annotations = ToolAnnotations(
