@@ -3,16 +3,19 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import unittest
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from mcp.types import Tool
 
 from src.github_mcp_bridge import github_entry, github_filter_contract, github_headers
-from src.mcp_contract import descriptor_fingerprint
+from src.mcp_contract import descriptor_fingerprint, normalize_tool_descriptor
 from src.mcp_filter import SdkRemoteUpstream
 from src.paths import default_paths
 from tests.test_mcp_github_contract import EXPECTED_TOOLS
@@ -129,6 +132,85 @@ async def _bridge_view(token: str) -> tuple[Tool, ...]:
         await upstream.close()
 
 
+def _changed_fields(before: Any, after: Any, path: str) -> Iterator[str]:
+    """Report schema locations only. Remote values can contain arbitrary text."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in sorted(before.keys() | after.keys()):
+            label = key if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$-]{0,63}", key) else "<field>"
+            child = f"{path}.{label}"
+            if key not in before:
+                yield f"added {child}"
+            elif key not in after:
+                yield f"removed {child}"
+            else:
+                yield from _changed_fields(before[key], after[key], child)
+    elif isinstance(before, list) and isinstance(after, list) and all(
+        isinstance(item, dict) for item in before + after
+    ):
+        for index in range(max(len(before), len(after))):
+            child = f"{path}[{index}]"
+            if index >= len(before):
+                yield f"added {child}"
+            elif index >= len(after):
+                yield f"removed {child}"
+            else:
+                yield from _changed_fields(before[index], after[index], child)
+    elif type(before) is not type(after) or before != after:
+        yield f"changed {path}"
+
+
+def _check_descriptor(tool: Tool, pin: str, snapshot: dict[str, Any]) -> None:
+    if descriptor_fingerprint(tool) == pin:
+        return
+    changes = list(islice(_changed_fields(snapshot, normalize_tool_descriptor(tool), tool.name), 21))
+    if len(changes) > 20:
+        changes[-1] = "additional changes omitted"
+    detail = ", ".join(changes) or "check the saved snapshot against its pin"
+    raise AssertionError(f"GitHub descriptor drift for {tool.name}: {detail}")
+
+
+class DescriptorDiagnosticsTests(unittest.TestCase):
+    def test_paths_without_descriptor_values(self) -> None:
+        previous = {"oneOf": [{}, {"properties": {"old": {}}, "required": ["old"]}]}
+        current = {"oneOf": [{}, {"properties": {"new": {}}, "required": ["private"]}]}
+        self.assertEqual(
+            list(_changed_fields(previous, current, "outputSchema")),
+            [
+                "added outputSchema.oneOf[1].properties.new",
+                "removed outputSchema.oneOf[1].properties.old",
+                "changed outputSchema.oneOf[1].required",
+            ],
+        )
+
+    def test_reordered_types_and_unsafe_field_names(self) -> None:
+        previous = {"type": ["null", "object"]}
+        current = {"type": ["object", "null"], "bad\nkey": "private"}
+        self.assertEqual(
+            list(_changed_fields(previous, current, "issue")),
+            ["added issue.<field>", "changed issue.type"],
+        )
+
+    def test_large_diff_is_bounded_per_tool(self) -> None:
+        schema = {"type": "object", "properties": {f"item{i}": {} for i in range(30)}}
+        tool = Tool(name="issue_read", inputSchema=schema)
+        previous = {"name": "issue_read", "inputSchema": {"type": "object", "properties": {}}}
+        with self.assertRaisesRegex(AssertionError, "additional changes omitted") as error:
+            _check_descriptor(tool, descriptor_fingerprint(previous), previous)
+        self.assertEqual(str(error.exception).count("added issue_read."), 20)
+
+    def test_pin_still_controls_when_snapshot_matches(self) -> None:
+        tool = Tool(name="issue_read", inputSchema={"type": "object"})
+        with self.assertRaisesRegex(AssertionError, "issue_read.*snapshot"):
+            _check_descriptor(tool, "stale-pin", normalize_tool_descriptor(tool))
+
+    def test_changed_input_is_rejected_without_printing_values(self) -> None:
+        tool = Tool(name="issue_read", inputSchema={"type": "object", "description": "private"})
+        previous = {"name": "issue_read", "inputSchema": {"type": "object"}}
+        with self.assertRaisesRegex(AssertionError, "added issue_read.inputSchema.description") as error:
+            _check_descriptor(tool, descriptor_fingerprint(previous), previous)
+        self.assertNotIn("private", str(error.exception))
+
+
 class GitHubMcpLiveTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -146,15 +228,16 @@ class GitHubMcpLiveTests(unittest.TestCase):
         cls.session.initialize()
 
     def test_tool_list_and_descriptors_match_the_frozen_contract(self) -> None:
-        by_name = {tool.name: tool for tool in asyncio.run(_bridge_view(self.token))}
-        self.assertEqual(set(EXPECTED_TOOLS), set(by_name))
-        expected_fingerprints = {
-            tool["name"]: tool["descriptor_fingerprint"] for tool in self.contract["tools"]
-        }
-        self.assertEqual(
-            expected_fingerprints,
-            {name: descriptor_fingerprint(tool) for name, tool in by_name.items()},
-        )
+        tools = asyncio.run(_bridge_view(self.token))
+        self.assertCountEqual(EXPECTED_TOOLS, [tool.name for tool in tools])
+        pins = {tool["name"]: tool["descriptor_fingerprint"] for tool in self.contract["tools"]}
+        self.assertEqual(set(EXPECTED_TOOLS), set(pins))
+        path = Path(__file__).resolve().parents[2] / "mcp/contracts/github.descriptors.json"
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        saved = {tool["name"]: tool for tool in snapshot["tools"]}
+        for tool in tools:
+            with self.subTest(tool=tool.name):
+                _check_descriptor(tool, pins[tool.name], saved[tool.name])
 
     def test_write_alias_and_unknown_tools_are_rejected_before_arguments(self) -> None:
         for name in ("actions_run_trigger", "run_workflow", "agentbot_unknown_tool"):

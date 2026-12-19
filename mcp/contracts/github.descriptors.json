@@ -1,5 +1,5 @@
 {
-  "captured_on": "2026-11-30",
+  "captured_on": "2026-12-19",
   "tools": [
     {
       "annotations": {
@@ -4116,7 +4116,7 @@
               },
               "status": {
                 "additionalProperties": false,
-                "description": "The issue's planning status, or null if it has none.",
+                "description": "The issue's planning status, or null when it has none or it is not recognized. Draft and Backlog are backlog; Todo is planned; In progress and In review are started; Done is completed; Not planned is not_planned; Duplicate is duplicate.",
                 "properties": {
                   "category": {
                     "enum": [
@@ -4130,10 +4130,12 @@
                     "type": "string"
                   },
                   "id": {
+                    "description": "The status ID.",
                     "type": "integer"
                   },
                   "name": {
                     "enum": [
+                      "Draft",
                       "Backlog",
                       "Todo",
                       "In progress",
@@ -4151,8 +4153,8 @@
                   "category"
                 ],
                 "type": [
-                  "null",
-                  "object"
+                  "object",
+                  "null"
                 ]
               },
               "sub_issues_summary": {
@@ -4211,7 +4213,8 @@
               "number",
               "title",
               "state",
-              "assignees"
+              "assignees",
+              "status"
             ],
             "type": [
               "null",
@@ -6139,6 +6142,26 @@
                   "array"
                 ]
               },
+              "auto_merge": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled_by": {
+                        "type": "string"
+                      },
+                      "merge_method": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                ],
+                "description": "Auto-merge settings for the pull request, or null when auto-merge is not enabled."
+              },
               "base": {
                 "additionalProperties": false,
                 "properties": {
@@ -6401,7 +6424,8 @@
               "state",
               "draft",
               "merged",
-              "html_url"
+              "html_url",
+              "auto_merge"
             ],
             "type": "object"
           },

@@ -2,7 +2,7 @@
   "version": 1,
   "id": "github",
   "publisher": "GitHub",
-  "reviewed_on": "2026-12-08",
+  "reviewed_on": "2026-12-19",
   "source_revision": "7d13a7ad6f2a17f351a6d77ce280c85ae1821f4d",
   "sources": [
     "https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md",
@@ -90,7 +90,7 @@
     {
       "name": "issue_read",
       "capability": "issues",
-      "descriptor_fingerprint": "sha256:747b55d375979656ded8796dbf624b6cd175068b731f4fa38a8f729693d2f68c"
+      "descriptor_fingerprint": "sha256:de650b7f6300be632b4776cc82e552d0945b3293f93f4ba92be5e652f6367118"
     },
     {
       "name": "list_pull_requests",
@@ -100,7 +100,7 @@
     {
       "name": "pull_request_read",
       "capability": "pull_requests",
-      "descriptor_fingerprint": "sha256:07f8aec68ff50f5815236986671ae0b30a4caca04196ed3cfbf5961c7e11112f"
+      "descriptor_fingerprint": "sha256:695d7d24728f1cd7e8c0f3ecdaecf8832311424d1ed177150adffe9ad7e9f93d"
     },
     {
       "name": "actions_list",
@@ -127,14 +127,14 @@
     "Lockdown mode is not enabled because it can hide public contributor content and is not an authorization boundary."
   ],
   "descriptor_review": {
-    "reviewed_on": "2026-11-30",
-    "reason": "GitHub added an optional planning-status object to the issue_read output schema; its other fields and the other 17 tool descriptors are unchanged.",
+    "reviewed_on": "2026-12-19",
+    "reason": "GitHub changed two output schemas. The issue status and the pull request auto_merge field are now required but nullable.",
     "checked": [
-      "Compared all 18 live SDK-normalized descriptors with the saved snapshot: only issue_read.outputSchema.properties.issue.properties.status was added.",
-      "The added nullable status object describes planning metadata (id, name and category); the issue_read input schema and read-only annotation are unchanged.",
-      "Tool names, input schemas and read-only annotations are unchanged. No endpoint, header, credential or permission configuration was changed.",
-      "The live gate reproduced a fingerprint mismatch while actions_run_trigger, run_workflow and an unknown name were refused before argument validation."
+      "Compared all 18 SDK-normalized descriptors. Only issue_read and pull_request_read changed.",
+      "issue_read adds Draft to the status names, clarifies status and ID descriptions, reorders the nullable type and requires the status key.",
+      "pull_request_read requires auto_merge on the pull request variant. Its value is null or an object with optional enabled_by and merge_method strings.",
+      "Tool names, inputs, read-only annotations and all other descriptor fields are unchanged. The remote rejected the write alias, workflow trigger and unknown tool before argument validation."
     ],
-    "limitation": "This review accepts the additive output schema, not a general assurance of upstream implementation behavior. Future descriptor changes still fail closed; the accepted snapshot is stored beside this contract."
+    "limitation": "The review covers the advertised schemas only. The bridge still rejects future descriptor drift."
   }
 }

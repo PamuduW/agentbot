@@ -8,7 +8,7 @@
       "documentation_url": "https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md",
       "license": null,
       "terms_url": "https://docs.github.com/en/site-policy/github-terms/github-terms-of-service",
-      "reviewed_on": "2026-12-08",
+      "reviewed_on": "2026-12-19",
       "eligible": true,
       "transport": "remote_http",
       "origin": "https://api.githubcopilot.com/mcp/readonly",
@@ -84,16 +84,16 @@
         "sha256:4c3bdc3a888b8ded21ce6a9d7e7f4d02c4a92498c2eee2df1d85f9dcd88cf651",
         "sha256:75ddbceb8e3c04cad0bdb99434b15e45bf32c682a53602e706056da2e21f8e86",
         "sha256:1c461d59a17755f809975d2a26cf64c51d14e80edb37fa41453f3b8a9ba3e2bd",
-        "sha256:747b55d375979656ded8796dbf624b6cd175068b731f4fa38a8f729693d2f68c",
+        "sha256:de650b7f6300be632b4776cc82e552d0945b3293f93f4ba92be5e652f6367118",
         "sha256:7dee86a1f918e360261e36bff6eb80e903e5962b210256f9ee72be9fdae5b73e",
-        "sha256:07f8aec68ff50f5815236986671ae0b30a4caca04196ed3cfbf5961c7e11112f",
+        "sha256:695d7d24728f1cd7e8c0f3ecdaecf8832311424d1ed177150adffe9ad7e9f93d",
         "sha256:5f29baa9afb2a9a920890395417ae07fcf0d2dca4e3ed46970dd13ffbc307840",
         "sha256:07080adba7d9d5be8429502a8cbd293a5a9f52736e9dda75a79fdcaf82f533c9",
         "sha256:0e248465a249ba0581396ab6ae8ceda72b60d147ea03ce5a4821d7cba5ec52d9"
       ],
       "read_only_authority": "GitHub remote /readonly path and X-MCP-Readonly strict server filter, paired with a repository-limited fine-grained token whose selected permissions are read-only",
       "limitations": [
-        "Live tools/list and direct-call rejection verified 2026-12-08; three-client acceptance is pending",
+        "Live tools/list and direct-call rejection verified 2026-12-19; three-client acceptance is pending",
         "Remote service behavior can change without a package version pin",
         "Returned repository and Actions content is untrusted input"
       ],
