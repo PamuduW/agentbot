@@ -1544,8 +1544,8 @@ def _handle_mcp(context: CommandContext) -> int:
         print_mcp_catalog(service.catalog(), json_output=json_output)
         return 0
     if command == "status":
-        report = service.status(live=bool(getattr(context.args, "live", False)))
-        print_mcp_status(report, json_output=json_output)
+        report = service.status(live=context.args.live, config_only=context.args.config_only)
+        print_mcp_status(report, json_output=json_output, config_only=context.args.config_only)
         return 1 if any(item.severity == "error" for item in report.items) else 0
     if command == "restore":
         service.restore(context.args.operation_id, confirmed=bool(context.args.confirm))
@@ -2353,6 +2353,10 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_catalog.add_argument("--json", action="store_true", dest="mcp_json")
     mcp_status = mcp_sub.add_parser("status", help="Inspect managed MCP configuration")
     mcp_status.add_argument("--json", action="store_true", dest="mcp_json")
+    mcp_status.add_argument(
+        "--config-only", action="store_true",
+        help="Compare client registrations without checking credentials or the Azure broker",
+    )
     mcp_status.add_argument("--live", action="store_true", help="Unavailable; static status does not perform live checks")
     for action in ("plan", "setup", "off"):
         action_parser = mcp_sub.add_parser(action, help=f"{action.capitalize()} MCP configuration")
