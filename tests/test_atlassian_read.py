@@ -328,6 +328,69 @@ class AtlassianReadTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(CLOUD_ID, facade.client.cloud_id)
 
+    def test_rotation_stays_with_the_original_site_and_account(self) -> None:
+        from unittest.mock import AsyncMock
+
+        from src import atlassian_token
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            return httpx.Response(200, json={"results": []})
+
+        def offline_client(*args):
+            return AtlassianReadClient(*args, transport=httpx.MockTransport(handle))
+
+        settings = {
+            "ATLASSIAN_MCP_CLOUD_ID": CLOUD_ID,
+            "ATLASSIAN_MCP_EMAIL": EMAIL,
+            "JIRA_MCP_READ_TOKEN": JIRA_TOKEN,
+            "CONFLUENCE_MCP_READ_TOKEN": CONFLUENCE_TOKEN,
+        }
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.dict(os.environ, {}, clear=True),
+            patch("src.atlassian_read_mcp.AtlassianReadClient", side_effect=offline_client),
+            patch("src.atlassian_read_mcp.run_atlassian_stdio", new_callable=AsyncMock) as run,
+        ):
+            home = Path(directory) / "config"
+            path = atlassian_token.write(home, settings)
+            main([], config_home=home)
+            facade = run.call_args.args[0]
+
+            def read(tool: str, token: str) -> None:
+                asyncio.run(facade.call_tool(tool, {}))
+                expected = base64.b64encode(f"{EMAIL}:{token}".encode()).decode()
+                self.assertTrue(self.requests[-1].headers["Authorization"] == f"Basic {expected}")
+
+            read("jira_projects", JIRA_TOKEN)
+            settings.update(
+                JIRA_MCP_READ_TOKEN="updated-jira", CONFLUENCE_MCP_READ_TOKEN="updated-wiki"
+            )
+            atlassian_token.write(home, settings)
+            read("jira_projects", "updated-jira")
+            read("confluence_spaces", "updated-wiki")
+
+            for change in (
+                {"ATLASSIAN_MCP_CLOUD_ID": "2" + CLOUD_ID[1:]},
+                {"ATLASSIAN_MCP_EMAIL": "other@example.test"},
+            ):
+                atlassian_token.write(home, {**settings, **change})
+                with self.assertRaisesRegex(MCPError, "restart"):
+                    asyncio.run(facade.call_tool("jira_projects", {}))
+
+            atlassian_token.write(home, settings)
+            path.chmod(0o644)
+            with self.assertRaises(MCPError):
+                asyncio.run(facade.call_tool("confluence_spaces", {}))
+            path.unlink()
+            with self.assertRaises(MCPError):
+                asyncio.run(facade.call_tool("jira_projects", {}))
+            self.assertEqual(3, len(self.requests))
+            atlassian_token.write(home, settings)
+            os.environ["JIRA_MCP_READ_TOKEN"] = JIRA_TOKEN
+            read("jira_projects", JIRA_TOKEN)
+            read("confluence_spaces", "updated-wiki")
+
     def test_agentbot_cli_dispatches_to_local_atlassian_server(self) -> None:
         import argparse
 

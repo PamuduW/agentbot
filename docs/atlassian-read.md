@@ -169,11 +169,18 @@ four optional variables and `XDG_CONFIG_HOME` by name.
 `agentbot mcp status` checks owned configuration and resolves the saved settings
 plus environment overrides. Unsafe or incomplete settings are reported as an
 authentication configuration error. Its
-`--live` flag does not perform Cloud API or token-scope validation. With
-missing or invalid configuration the server still starts and lists its tools;
-each call then fails with a sanitized "configure Atlassian in Token Config"
-error. Settings are loaded on the first successful call, so saving them needs
-no client restart.
+`--live` flag does not perform Cloud API or token-scope validation.
+The server can list its tools without credentials. Each tool call
+checks the current settings before making a request. Missing or unsafe
+settings block reads until corrected.
+
+You can rotate the saved Jira or Confluence token for the same site and
+account without restarting. Environment overrides still take priority.
+The first valid configuration used by a tool call fixes the Cloud ID and
+email for that server process. If either changes, the reader rejects the
+call before contacting Atlassian. Verify the intended site and account,
+then restart the reader to switch. Restart from a fresh shell when
+changing environment overrides.
 
 ## Tool behavior
 

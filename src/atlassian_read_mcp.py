@@ -137,13 +137,10 @@ class AtlassianReadMcp:
 
     @property
     def client(self) -> AtlassianReadClient:
-        # Loaded on first use and kept, so a server started before the
-        # settings were saved picks them up without a client restart.
-        if self._client is None and self._load_client is not None:
-            self._client = self._load_client()
-        if self._client is None:
+        client = self._load_client() if self._load_client is not None else self._client
+        if client is None:
             raise TokenError("Atlassian settings are not loaded")
-        return self._client
+        return client
 
     def tools(self) -> tuple[Tool, ...]:
         return tuple(
@@ -218,9 +215,18 @@ async def run_atlassian_stdio(facade: AtlassianReadMcp) -> None:
 def main(argv: list[str] | None = None, *, config_home: Path | None = None) -> int:
     argparse.ArgumentParser(prog="agentbot-atlassian-read").parse_args(argv)
     home = config_home or default_paths().config_home
+    identity: tuple[str, str] | None = None
 
     def load_client() -> AtlassianReadClient:
+        nonlocal identity
         settings = resolve(home, os.environ)
+        current = settings["ATLASSIAN_MCP_CLOUD_ID"], settings["ATLASSIAN_MCP_EMAIL"]
+        if identity is None:
+            identity = current
+        elif current != identity:
+            raise TokenError(
+                "Atlassian site or account changed. Check settings and restart the reader."
+            )
         return AtlassianReadClient(*(settings[key] for key in KEYS))
 
     asyncio.run(run_atlassian_stdio(AtlassianReadMcp(load_client=load_client)))
