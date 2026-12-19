@@ -194,6 +194,8 @@ sources:
       - deployment-review
       - cloud-coach
       - formatted-copy
+      - technical-research
+      - chat-handoff
 
   - id: gitlab-ci-official
     # GitLab's own CI/CD group ships this. Unlike the template stubs that used
