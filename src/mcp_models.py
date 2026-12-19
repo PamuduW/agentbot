@@ -165,6 +165,14 @@ class McpManagedRecord:
 class McpState:
     version: int
     managed: tuple[McpManagedRecord, ...]
+    excluded: frozenset[tuple[str, str]] = frozenset()
+
+    def __post_init__(self) -> None:
+        for catalog_id, client in self.excluded:
+            if not _ID_PATTERN.fullmatch(catalog_id) or client not in _CLIENTS:
+                raise ValueError("invalid MCP exclusion")
+        if any((r.catalog_id, r.client) in self.excluded for r in self.managed):
+            raise ValueError("an MCP registration cannot also be excluded")
 
 
 @dataclass(frozen=True)
@@ -174,7 +182,7 @@ class McpPlanItem:
     client: str
     destination: str
     name: str
-    state: Literal["absent", "owned", "unmanaged-conflict", "managed-drift"]
+    state: Literal["absent", "owned", "excluded", "unmanaged-conflict", "managed-drift"]
 
 
 @dataclass(frozen=True)
@@ -186,7 +194,7 @@ class McpPlan:
 
     @property
     def can_apply(self) -> bool:
-        return all(item.state in {"absent", "owned"} for item in self.items)
+        return all(item.state in {"absent", "owned", "excluded"} for item in self.items)
 
 
 @dataclass(frozen=True)

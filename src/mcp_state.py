@@ -42,6 +42,7 @@ class McpStateStore:
             json.dumps(
                 {
                     "version": MCP_STATE_VERSION,
+                    **({"excluded": sorted(state.excluded)} if state.excluded else {}),
                     "managed": [record.to_dict() for record in managed],
                 },
                 indent=2,
@@ -73,7 +74,7 @@ class McpStateStore:
     def _decode(self, raw: Any) -> McpState:
         if not isinstance(raw, dict) or any(not isinstance(key, str) for key in raw):
             raise ValueError("invalid MCP state: expected an object")
-        unknown = sorted(set(raw) - _STATE_KEYS)
+        unknown = sorted(set(raw) - _STATE_KEYS - {"excluded"})
         if unknown:
             raise ValueError(f"unknown MCP state key: {unknown[0]}")
         missing = sorted(_STATE_KEYS - set(raw))
@@ -88,7 +89,19 @@ class McpStateStore:
         if not isinstance(managed, list):
             raise ValueError("managed MCP state must be an array")
         records = tuple(McpManagedRecord.from_dict(value) for value in managed)
-        return McpState(version=version, managed=self._ordered(records))
+        pairs = raw.get("excluded", [])
+        if not isinstance(pairs, list):
+            raise ValueError("MCP exclusions must be an array")
+        excluded: set[tuple[str, str]] = set()
+        for pair in pairs:
+            if not isinstance(pair, list) or len(pair) != 2 or not all(
+                isinstance(part, str) for part in pair
+            ):
+                raise ValueError("invalid MCP exclusion")
+            excluded.add((pair[0], pair[1]))
+        if len(excluded) != len(pairs):
+            raise ValueError("duplicate MCP exclusion")
+        return McpState(version=version, managed=self._ordered(records), excluded=frozenset(excluded))
 
     def _ordered(self, records: tuple[McpManagedRecord, ...]) -> tuple[McpManagedRecord, ...]:
         by_key: dict[tuple[str, str, str], McpManagedRecord] = {}

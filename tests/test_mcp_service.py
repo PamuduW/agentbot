@@ -82,6 +82,79 @@ class McpServiceTests(unittest.TestCase):
         self.assertFalse(report.live)
         self.assertEqual(before, tuple(self.paths.root.parent.rglob("*")))
 
+    def test_all_excluded_is_not_an_empty_catalog(self) -> None:
+        from src.ui.reports import _mcp_row, _mcp_status_detail
+
+        self.write_catalog()
+        self.service.off(("docs",), ("claude", "codex", "cursor"), confirmed=True)
+        outcome = self.service.install_eligible()
+        self.assertFalse(outcome.applied)
+        self.assertEqual(0, self.service.eligible_pair_count())
+        self.assertIn("automatic registration", _mcp_row(outcome)[1])
+        self.assertIn("automatic registration", _mcp_status_detail(0, 0))
+
+    def test_failed_off_restores_registration_and_preference(self) -> None:
+        self.write_catalog()
+        self.service.setup(("docs",), ("codex",), confirmed=True)
+        path = self.paths.codex_home / "config.toml"
+        before = path.read_bytes()
+        with patch.object(self.service.state_store, "replace", side_effect=OSError("failure")):
+            with self.assertRaises(OSError):
+                self.service.off(("docs",), ("codex",), confirmed=True)
+        self.assertEqual(before, path.read_bytes())
+        self.assertFalse(self.service.state_store.load().excluded)
+
+    def test_off_survives_updates_and_explicit_setup_restores_one_client(self) -> None:
+        self.write_catalog()
+        self.service.install_eligible()
+        self.service.off(("docs",), ("codex", "cursor"), confirmed=True)
+        state = self.paths.mcp_state_file.read_bytes()
+        service = McpService(self.paths)
+        preview = service.install_eligible(apply=False)
+        self.assertFalse(preview.admitted)
+        self.assertFalse(service.install_eligible().applied)
+        self.assertEqual(state, self.paths.mcp_state_file.read_bytes())
+        self.assertEqual(1, service.eligible_pair_count())
+        self.assertEqual("excluded", service.plan(("docs",), ("codex",)).items[0].state)
+        operation = service.setup(("docs",), ("codex",), confirmed=True)
+        self.assertEqual(
+            {"codex": "configured", "claude": "configured", "cursor": "excluded"},
+            {item.client: item.status for item in service.status(config_only=True).items},
+        )
+        service.restore(operation, confirmed=True)
+        self.assertEqual(state, self.paths.mcp_state_file.read_bytes())
+        self.assertFalse(service.install_eligible().applied)
+
+    def test_exclude_before_first_install_preview_and_restore(self) -> None:
+        self.write_catalog()
+        with patch("src.cli.default_paths", return_value=self.paths):
+            rc, stdout, _ = run_cli_main([
+                "agentbot", "mcp", "plan", "--off", "--select", "docs", "--targets", "codex",
+                "--json",
+            ])
+        self.assertEqual(0, rc)
+        self.assertEqual("off", json.loads(stdout)["action"])
+        self.assertFalse(self.paths.mcp_state_file.exists())
+        operation = self.service.off(("docs",), ("codex",), confirmed=True)
+        self.assertFalse((self.paths.codex_home / "config.toml").exists())
+        item = next(i for i in self.service.status().items if i.client == "codex")
+        self.assertEqual(("excluded", "info"), (item.status, item.severity))
+        self.service.restore(operation, confirmed=True)
+        self.assertEqual(3, self.service.eligible_pair_count())
+
+    def test_exclusion_does_not_hide_manual_conflicts(self) -> None:
+        self.write_catalog()
+        self.service.off(("docs",), ("claude",), confirmed=True)
+        path = self.paths.claude_home.parent / ".claude.json"
+        path.write_text('{"mcpServers":{"agentbot_docs":{"command":"manual"}}}')
+        item = next(i for i in self.service.status().items if i.client == "claude")
+        self.assertEqual("unmanaged-conflict", item.status)
+        with self.assertRaises(ValueError):
+            self.service.setup(("docs",), ("claude",), confirmed=True)
+        self.service.install_eligible()
+        self.assertIn("manual", path.read_text())
+        self.assertEqual(2, self.service.eligible_pair_count())
+
     def test_config_only_reports_registrations_without_credential_checks(self) -> None:
         self.write_catalog(credential_mode="bearer_env")
         self.service.setup(("docs",), ("codex",), confirmed=True)
@@ -461,6 +534,8 @@ class McpInstallComponentTests(unittest.TestCase):
         managed = McpService(self.paths).state_store.load().managed
         self.assertFalse([record for record in managed if record.catalog_id == "boost_graph"])
         self.assertTrue(any(record.catalog_id == "context7" for record in managed), "others stay")
+        self._set_eligible("boost_graph", True)
+        self.assertIn(("boost_graph", "codex"), self.service.install_eligible(apply=False).admitted)
 
     def test_a_second_install_changes_nothing(self) -> None:
         """Install runs on every bootstrap. A component that rewrote three

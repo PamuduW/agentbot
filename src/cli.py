@@ -1556,7 +1556,7 @@ def _handle_mcp(context: CommandContext) -> int:
     targets = tuple(context.args.mcp_targets)
     plan = (
         service.plan(selection, targets)
-        if command != "off"
+        if command != "off" and not getattr(context.args, "plan_off", False)
         else service.plan_off(selection, targets)
     )
     print_mcp_plan(plan, json_output=json_output)
@@ -1901,6 +1901,43 @@ COMMAND_HANDLERS: dict[str, Callable[[CommandContext], int]] = {
     "install": _handle_install,
     "skills": _handle_skills,
 }
+
+
+def _add_mcp_parser(subparsers: argparse._SubParsersAction) -> None:
+    mcp = subparsers.add_parser("mcp", help="Manage explicitly selected MCP servers")
+    mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
+    mcp_catalog = mcp_sub.add_parser("catalog", help="List validated MCP candidates")
+    mcp_catalog.add_argument("--json", action="store_true", dest="mcp_json")
+    mcp_status = mcp_sub.add_parser("status", help="Inspect managed MCP configuration")
+    mcp_status.add_argument("--json", action="store_true", dest="mcp_json")
+    mcp_status.add_argument(
+        "--config-only", action="store_true",
+        help="Compare client registrations without checking credentials or the Azure broker",
+    )
+    mcp_status.add_argument("--live", action="store_true", help="Unavailable; static status does not perform live checks")
+    for action in ("plan", "setup", "off"):
+        action_parser = mcp_sub.add_parser(action, help=f"{action.capitalize()} MCP configuration")
+        action_parser.add_argument("--select", nargs="+", required=True, dest="mcp_select")
+        action_parser.add_argument(
+            "--targets",
+            nargs="+",
+            required=True,
+            choices=("claude", "codex", "cursor", "antigravity"),
+            dest="mcp_targets",
+        )
+        action_parser.add_argument("--json", action="store_true", dest="mcp_json")
+        if action == "plan":
+            action_parser.add_argument(
+                "--off", action="store_true", dest="plan_off",
+                help="Preview removal and exclusion from automatic registration",
+            )
+        if action in {"setup", "off"}:
+            action_parser.add_argument("--yes", action="store_true", dest="confirm")
+    mcp_restore = mcp_sub.add_parser("restore", help="Restore a complete MCP operation backup")
+    mcp_restore.add_argument("operation_id")
+    mcp_restore.add_argument("--yes", action="store_true", dest="confirm")
+    mcp_serve = mcp_sub.add_parser("serve", help=argparse.SUPPRESS)
+    mcp_serve.add_argument("--catalog-id", required=True)
 
 
 def _add_agent_cli_parsers(subparsers: argparse._SubParsersAction) -> None:
@@ -2347,35 +2384,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_memory_parser(subparsers)
 
-    mcp = subparsers.add_parser("mcp", help="Manage explicitly selected MCP servers")
-    mcp_sub = mcp.add_subparsers(dest="mcp_command", required=True)
-    mcp_catalog = mcp_sub.add_parser("catalog", help="List validated MCP candidates")
-    mcp_catalog.add_argument("--json", action="store_true", dest="mcp_json")
-    mcp_status = mcp_sub.add_parser("status", help="Inspect managed MCP configuration")
-    mcp_status.add_argument("--json", action="store_true", dest="mcp_json")
-    mcp_status.add_argument(
-        "--config-only", action="store_true",
-        help="Compare client registrations without checking credentials or the Azure broker",
-    )
-    mcp_status.add_argument("--live", action="store_true", help="Unavailable; static status does not perform live checks")
-    for action in ("plan", "setup", "off"):
-        action_parser = mcp_sub.add_parser(action, help=f"{action.capitalize()} MCP configuration")
-        action_parser.add_argument("--select", nargs="+", required=True, dest="mcp_select")
-        action_parser.add_argument(
-            "--targets",
-            nargs="+",
-            required=True,
-            choices=("claude", "codex", "cursor", "antigravity"),
-            dest="mcp_targets",
-        )
-        action_parser.add_argument("--json", action="store_true", dest="mcp_json")
-        if action in {"setup", "off"}:
-            action_parser.add_argument("--yes", action="store_true", dest="confirm")
-    mcp_restore = mcp_sub.add_parser("restore", help="Restore a complete MCP operation backup")
-    mcp_restore.add_argument("operation_id")
-    mcp_restore.add_argument("--yes", action="store_true", dest="confirm")
-    mcp_serve = mcp_sub.add_parser("serve", help=argparse.SUPPRESS)
-    mcp_serve.add_argument("--catalog-id", required=True)
+    _add_mcp_parser(subparsers)
     _add_agent_cli_parsers(subparsers)
     vscode = subparsers.add_parser("vscode", help="Manage VS Code extensions and settings")
     vscode_sub = vscode.add_subparsers(dest="vscode_command")

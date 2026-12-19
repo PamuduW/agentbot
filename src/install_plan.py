@@ -68,7 +68,7 @@ def _mcp(lifecycle: Lifecycle) -> tuple[str, str, str]:
     service = McpService(lifecycle.paths)
     available = service.eligible_pair_count()
     if not available:
-        return "none registered", "no reviewed servers", "skip"
+        return "none eligible", "no automatic registration", "skip"
     outcome = service.install_eligible(apply=False)
     registered = len(outcome.current)
     installed = f"{registered} registered"

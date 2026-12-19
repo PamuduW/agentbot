@@ -20,7 +20,6 @@ from .mcp_models import (
     McpManagedRecord,
     McpPlan,
     McpPlanItem,
-    McpState,
 )
 from .mcp_render import (
     entry_fingerprint,
@@ -173,6 +172,8 @@ def _plan(
             current_fingerprint = entry_fingerprint(native) if native is not None else None
             record = records.get((entry.id, client, entry.name))
             item_state = _classify(destination, native is not None, current_fingerprint, record)
+            if item_state == "absent" and (entry.id, client) in state.excluded:
+                item_state = "excluded"
             items.append(
                 McpPlanItem(
                     action=action,
@@ -191,7 +192,7 @@ def _classify(
     present: bool,
     current_fingerprint: str | None,
     record: McpManagedRecord | None,
-) -> Literal["absent", "owned", "unmanaged-conflict", "managed-drift"]:
+) -> Literal["absent", "owned", "excluded", "unmanaged-conflict", "managed-drift"]:
     if record is None:
         return "unmanaged-conflict" if present else "absent"
     if record.destination != str(destination):
@@ -225,9 +226,9 @@ def _apply_setup(
             rendered_fingerprints[(client, entry.id)] = entry_fingerprint(native)
 
     selected_keys = {(entry.id, client, entry.name) for client in plan.targets for entry in entries}
-    retained = tuple(
-        record for record in context.state_store.load().managed if record.key not in selected_keys
-    )
+    state = context.state_store.load()
+    retained = tuple(record for record in state.managed if record.key not in selected_keys)
+    excluded = state.excluded.difference((item.catalog_id, item.client) for item in plan.items)
     added = tuple(
         McpManagedRecord(
             catalog_id=entry.id,
@@ -245,12 +246,14 @@ def _apply_setup(
         for entry in entries
     )
     _inject(context, "state-write")
-    context.state_store.replace(McpState(version=1, managed=(*retained, *added)))
+    context.state_store.replace(replace(state, managed=(*retained, *added), excluded=excluded))
 
 
 def _apply_off(context: McpReconcileContext, plan: McpPlan) -> None:
     entries = _selected_entries(context.catalog, plan.selection, require_eligible=False)
     for client in plan.targets:
+        if not any(item.client == client and item.state == "owned" for item in plan.items):
+            continue
         destination = _destination(context.paths, client)
         rendered = _read_config(destination)
         for entry in entries:
@@ -263,11 +266,14 @@ def _apply_off(context: McpReconcileContext, plan: McpPlan) -> None:
             if _native_from_document(client, document, entry.name) is not None:
                 raise ValueError(f"removed MCP entry remains: {client}/{entry.name}")
     removed_keys = {(entry.id, client, entry.name) for client in plan.targets for entry in entries}
-    retained = tuple(
-        record for record in context.state_store.load().managed if record.key not in removed_keys
+    state = context.state_store.load()
+    retained = tuple(record for record in state.managed if record.key not in removed_keys)
+    # Automatic retirement only removes ineligible entries. It is not a user choice.
+    excluded = state.excluded.union(
+        (entry.id, client) for entry in entries if entry.eligible for client in plan.targets
     )
     _inject(context, "state-write")
-    context.state_store.replace(McpState(version=1, managed=retained))
+    context.state_store.replace(replace(state, managed=retained, excluded=excluded))
 
 
 def _normalize_selection(selection: Sequence[str]) -> tuple[str, ...]:

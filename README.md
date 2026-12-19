@@ -816,13 +816,35 @@ as an optional fourth client. `mcp/catalog.json` is its manifest, the way
 `skills.sources.yaml` is for skills: an entry marked eligible has passed its
 admission gate and is reviewed, and an entry that has not stays unreachable.
 
-MCP is an install component. Selecting **MCP servers** in the install selector
-registers every reviewed entry for Claude, Codex and Cursor, and for
-Antigravity when `agy` is installed; `agentbot update` does
-the same, so a server added to the catalog later reaches a machine that was set
-up before it existed; and `agentbot status` reports registered pairs against
-available ones. Deselecting the component reads without writing, the rule
-Graphify and Boost follow.
+Selecting **MCP servers** during install or update registers eligible
+services for supported clients. It skips opt-in services, services missing
+a required executable and pairs you explicitly turned off. Deselecting the
+component leaves registrations unchanged. New catalog IDs remain eligible
+by default.
+
+To keep GitLab off in Codex only, preview the change, then apply it and
+inspect the result. The preview does not change files.
+
+```bash
+agentbot mcp plan --off --select gitlab_read --targets codex
+agentbot mcp off --select gitlab_read --targets codex --yes
+agentbot mcp status --config-only
+```
+
+The pair appears as `excluded`, even if you turned it off before first
+install. Other clients keep their settings. To register it again, run
+`agentbot mcp setup --select gitlab_read --targets codex --yes`.
+Restart the affected client to load changes. This choice only controls
+Agentbot registration. It cannot revoke credentials, stop a running server
+or remove a manually configured service.
+
+Exclusions live in the optional `excluded` array in private MCP ownership
+state. Each pair contains the catalog ID and client. Older state without
+this field means no exclusions. Earlier removals cannot be inferred.
+The same transaction backs up registrations and exclusions. To undo a
+change before later edits, use `agentbot mcp restore OPERATION_ID --yes`.
+Older Agentbot versions reject the extra field. Before downgrading, restore
+the relevant backups or explicitly re-enable excluded pairs you want back.
 
 Antigravity is a target only once it is installed, and only for entries whose
 `antigravity` contract is enabled. `agy` passes `${NAME}` in headers, `env`
