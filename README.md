@@ -989,10 +989,12 @@ agentbot mcp setup --select terraform_registry --targets claude codex cursor --y
 
 ### GitHub admission status
 
-The official GitHub remote is present as an ineligible candidate. Its frozen
-contract uses the `/readonly` endpoint, exact individual tools, and Codex's
-matching `enabled_tools`. Agentbot will not configure it until the live remote
-and all three clients pass the admission suite.
+The GitHub remote is eligible. Claude, Codex and Cursor use GitHub's
+`/readonly` endpoint with an explicit tool list and the read-only header.
+Codex also limits `enabled_tools`. Antigravity connects through Agentbot's
+local bridge. A descriptor mismatch stops the bridge before it exposes
+any tools. The live gate checks the remote contract independently of
+client registration and sign-in.
 
 For that gate, create a repository-limited fine-grained personal access token
 with only Metadata, Contents, Issues, Pull requests, and Actions set to `Read`.
@@ -1006,9 +1008,13 @@ AGENTBOT_TEST_GITHUB_MCP=1 \
   python3 -m unittest tests.integration.test_mcp_github_live -v
 ```
 
-The test records no token, header, repository content, issue text, comment, or
-job log. Until it passes, `agentbot mcp plan --select github ...` fails closed
-because the candidate is not eligible.
+For a fingerprint mismatch, the test identifies each affected tool and
+up to 20 changed field paths per tool. It omits descriptor values. Compare
+the complete SDK-normalized definitions with `mcp/contracts/github.descriptors.json`
+before accepting a change. Review the input and output schemas, descriptions
+and annotations. Keep the saved snapshot, the review and fingerprints in
+`mcp/contracts/github.json` and the matching entries in `mcp/catalog.json`
+in sync. Rerun the offline contract tests and the live gate after review.
 
 ### GitLab admission status
 
