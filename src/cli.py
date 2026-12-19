@@ -12,7 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from . import clipboard
+from . import clipboard, mcp_profiles
 from .atomic_io import write_text_atomic
 from .boost import BoostIntegration
 from .boot_memory import add_arguments as add_boot_memory_arguments
@@ -1543,6 +1543,20 @@ def _handle_mcp(context: CommandContext) -> int:
     if command == "catalog":
         print_mcp_catalog(service.catalog(), json_output=json_output)
         return 0
+    if command == "profile":
+        try:
+            comparison = mcp_profiles.compare(
+                service.status(config_only=True), context.args.profile, context.args.client
+            )
+        except (OSError, ValueError, RecursionError):
+            print(
+                "  Comparison unavailable. Check agentbot mcp status --config-only "
+                "and the selected client.",
+                file=sys.stderr,
+            )
+            return 1
+        print(comparison)
+        return 0
     if command == "status":
         report = service.status(live=context.args.live, config_only=context.args.config_only)
         print_mcp_status(report, json_output=json_output, config_only=context.args.config_only)
@@ -1915,6 +1929,9 @@ def _add_mcp_parser(subparsers: argparse._SubParsersAction) -> None:
         help="Compare client registrations without checking credentials or the Azure broker",
     )
     mcp_status.add_argument("--live", action="store_true", help="Unavailable; static status does not perform live checks")
+    profile = mcp_sub.add_parser("profile", help="Compare registrations without changing them")
+    profile.add_argument("profile", choices=mcp_profiles.PROFILES)
+    profile.add_argument("--client", choices=mcp_profiles.CLIENTS)
     for action in ("plan", "setup", "off"):
         action_parser = mcp_sub.add_parser(action, help=f"{action.capitalize()} MCP configuration")
         action_parser.add_argument("--select", nargs="+", required=True, dest="mcp_select")
@@ -1922,7 +1939,7 @@ def _add_mcp_parser(subparsers: argparse._SubParsersAction) -> None:
             "--targets",
             nargs="+",
             required=True,
-            choices=("claude", "codex", "cursor", "antigravity"),
+            choices=mcp_profiles.CLIENTS,
             dest="mcp_targets",
         )
         action_parser.add_argument("--json", action="store_true", dest="mcp_json")

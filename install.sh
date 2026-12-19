@@ -175,6 +175,15 @@ link_agentbot() {
 	log_info "linked ${target} -> ${source}"
 }
 
+link_mcp_profile() {
+	local launcher="$AGENTBOT_HOME/bin/agentbot" shortcut="$HOME/bin/mcp-profile"
+	[[ -L "$HOME/bin/agentbot" && "$HOME/bin/agentbot" -ef "$launcher" ]] || return 0
+	[[ -L "$shortcut" && "$shortcut" -ef "$launcher" ]] && return 0
+	if ! ln -sT -- "$launcher" "$shortcut" 2>/dev/null; then
+		warn "Could not add ~/bin/mcp-profile. Existing paths are preserved. Use agentbot mcp profile."
+	fi
+}
+
 run_agentbot_install_backend() {
 	check_skills_deps
 	log_info "installing Agentbot from ${REPO_ROOT}"
@@ -200,6 +209,7 @@ run_install() {
 	cleanup_owned_old_agentboot_link
 	link_agentbot
 	if ((rc == 0)); then
+		link_mcp_profile
 		log_info "Agentbot install complete"
 	else
 		warn "Agentbot install failed (exit ${rc})"
@@ -389,7 +399,10 @@ run_update_backend_as() {
 	if [[ "$dry_run" == true || ("$interactive" == false && "${AGENTBOT_UPDATE_SHOW_STATUS:-1}" == 1) ]]; then
 		run_cli status
 	fi
-	github_token_child run_cli "$update_command" "$@"
+	github_token_child run_cli "$update_command" "$@" || return $?
+	if [[ "$dry_run" == false ]]; then
+		link_mcp_profile
+	fi
 }
 
 # `full` = install then update on a machine's first run, and update alone once

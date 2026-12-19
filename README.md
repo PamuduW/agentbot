@@ -83,6 +83,7 @@ agentbot token                    # Token Config: the GitHub and GitLab credenti
 agentbot gitlab-token status      # inspect the saved GitLab read token, by fingerprint
 agentbot mcp catalog              # list validated MCP candidates
 agentbot mcp status               # inspect MCP ownership without network access
+agentbot mcp profile personal --client codex  # compare registrations with a suggested profile
 agentbot boost status             # inspect configured hooks, captures, and runtime flags
 agentbot boost analyze SUMMARY.md # preview one selected summary; --yes uses Codex quota
 ```
@@ -809,6 +810,43 @@ It skips credential resolution and Azure broker checks. A registration
 does not establish that a service is enabled, authenticated or reachable.
 Unrelated manual servers, plugins and project-specific settings are outside
 this report. The command leaves all registrations unchanged.
+
+### Compare MCP profiles
+
+Run `agentbot mcp profile` with a profile name or use its short form.
+Successful installs and non-preview updates add `~/bin/mcp-profile`
+beside the managed Agentbot launcher when that path is free. An existing
+file or foreign link stays in place. Use the full command in that case.
+
+```bash
+mcp-profile personal --client codex
+mcp-profile work --client claude
+mcp-profile cloud-lab
+```
+
+The comparison reads the same inventory as `mcp status --config-only`.
+It groups clients with identical results. Omit `--client` to see all
+catalog targets, including clients with no registrations. These are
+suggestions for reviewing configuration. The command cannot switch
+accounts, establish approval or isolate a session.
+
+| Profile | Review for exclusion | Other checks |
+|---|---|---|
+| `personal` | GitLab, Atlassian, Azure, Azure DevOps and AKS | Verify GitHub's personal scope. Keep documentation queries public. |
+| `work` | GitHub and AKS | Confirm workplace approval for each remaining reader and documentation service. |
+| `cloud-lab` | GitHub and all enterprise readers including AKS | Use public documentation queries only. |
+
+Unclassified services need individual review. Absent services and
+persistent exclusions appear separately. With one client selected,
+the report prints a copyable `agentbot mcp plan --off` preview for
+registered candidates, if any. It never runs the preview or applies
+changes. An exclusion would affect every repository using that client.
+
+If any registration conflicts or the inventory is unavailable, the
+comparison exits with code 1 and prints no recommendations. Inspect
+`agentbot mcp status --config-only` before continuing.
+
+### Register and maintain MCP servers
 
 Agentbot provides a provider-neutral MCP control plane for Claude Code, Codex
 CLI, and Cursor CLI, with Antigravity CLI (`~/.gemini/config/mcp_config.json`)
