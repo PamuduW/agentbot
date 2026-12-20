@@ -605,6 +605,46 @@ def _without_excluded(
     return argv[:index] + selected + argv[index + 2 :]
 
 
+def _source_is_current(
+    source: SkillSourceEntry, checkout: Path, revision: str, paths: AgentbotPaths
+) -> bool:
+    """Only reuse explicitly selected skills with matching receipts, files and bridges."""
+    if "*" in source.skills or source.exclude:
+        return False
+    try:
+        lock = json.loads(paths.global_skill_lock.read_text(encoding="utf-8"))
+        snapshot = lock["agentbotSources"][source.id]
+        if snapshot != {
+            "repo": source.repo, "revision": revision,
+            "installed": sorted(source.skills), "excluded": [],
+        }:
+            return False
+        for name in source.skills:
+            entry = lock["skills"][name]
+            relative = Path(entry["skillPath"])
+            if relative.is_absolute() or ".." in relative.parts or relative.name != "SKILL.md":
+                return False
+            skill = checkout / relative
+            installed = paths.agents_skills_home / name
+            if (
+                entry["source"] != source.repo
+                or entry["sourceRevision"] != revision
+                or not skill.is_file()
+                or skill_name_from_file(skill) != name
+                or installed.is_symlink()
+                or not (installed / "SKILL.md").is_file()
+                or _skill_folder_hash(skill.parent) != entry["skillFolderHash"]
+                or _skill_folder_hash(installed) != entry["skillFolderHash"]
+            ):
+                return False
+            for home in (paths.codex_home, paths.claude_home):
+                if not (home / "skills" / name).samefile(installed):
+                    return False
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+    return True
+
+
 def _install_checkout(
     source: SkillSourceEntry,
     checkout: Path,
@@ -615,6 +655,7 @@ def _install_checkout(
     global_lock_file: Path | None,
     npx: str,
     cwd: Path | None,
+    paths: AgentbotPaths | None = None,
     runner: CommandRunner | None,
 ) -> InstallResult:
     from .skill_packaging import prepared_checkout
@@ -623,6 +664,12 @@ def _install_checkout(
     if source.revision is not None and source_revision != source.revision:
         raise SkillsInstallError(f"checkout for source {source.id!r} did not match its pinned revision")
     with prepared_checkout(source, checkout, source_revision) as prepared:
+        if (
+            paths is not None and global_scope and global_lock_file == paths.global_skill_lock
+            and source_revision and set(agents) == {"cursor", "codex", "claude-code"}
+            and _source_is_current(source, prepared, source_revision, paths)
+        ):
+            return InstallResult(source.id, argv, 0, "", "", skipped=True)
         argv[4] = str(prepared)
         argv = _without_excluded(
             argv, source, prepared, npx=npx, cwd=cwd, runner=runner
@@ -658,6 +705,7 @@ def install_source(
     global_lock_file: Path | None = None,
     progress: InstallProgress | None = None,
     checkout: Path | None = None,
+    paths: AgentbotPaths | None = None,
     runner: CommandRunner | None = None,
 ) -> InstallResult:
     if not source.enabled or not source.repo or not source.skills:
@@ -686,7 +734,7 @@ def install_source(
             )
         elif checkout is not None:
             result = _install_checkout(
-                source, checkout, argv, agents=agents, global_scope=global_scope,
+                source, checkout, argv, agents=agents, global_scope=global_scope, paths=paths,
                 global_lock_file=global_lock_file, npx=npx, cwd=cwd, runner=runner,
             )
         else:
@@ -710,7 +758,8 @@ def install_source(
             progress(f"[FAIL] Skill source: {source.id} ({_elapsed(started)})")
         raise
     if progress is not None:
-        progress(f"[OK] Skill source installed: {source.id} ({_elapsed(started)})")
+        state = "already current" if result.skipped and not dry_run else "installed"
+        progress(f"[OK] Skill source {state}: {source.id} ({_elapsed(started)})")
     return result
 
 
@@ -723,6 +772,7 @@ def install_all(
     global_lock_file: Path | None = None,
     progress: InstallProgress | None = None,
     checkouts: Mapping[str, Path] | None = None,
+    paths: AgentbotPaths | None = None,
     runner: CommandRunner | None = None,
 ) -> list[InstallResult]:
     global_scope = config.scope == "global"
@@ -737,6 +787,7 @@ def install_all(
             global_lock_file=global_lock_file,
             progress=progress,
             checkout=(checkouts or {}).get(source.id),
+            paths=paths,
             runner=runner,
         )
         for source in config.active_sources()
@@ -790,6 +841,7 @@ def install_skills(
         cwd=paths.root,
         global_lock_file=paths.global_skill_lock,
         progress=progress,
+        paths=paths,
         checkouts=checkouts,
         runner=runner,
     )

@@ -35,6 +35,14 @@ class BackupTestCase(unittest.TestCase):
 
 
 class BackupTests(BackupTestCase):
+    def test_backup_transfers_packed_history_and_keeps_trial_verification(self) -> None:
+        with patch.object(backups, "_run", wraps=backups._run) as run:
+            backups.backup(self.vault.root, self.dest, apply=True)
+        clones = [call.args for call in run.call_args_list if call.args[0] == "clone"]
+        self.assertEqual(2, len(clones))
+        self.assertTrue(all("--no-local" in args for args in clones))
+        self.assertTrue(any("fsck" in call.args for call in run.call_args_list))
+
     def test_overlapping_backups_refuse_the_same_destination(self) -> None:
         retire = backups._retire
         outcomes = []

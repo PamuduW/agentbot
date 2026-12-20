@@ -157,6 +157,8 @@ sys.path.insert(0, '$DOTFILES_SHARED_LIB/python')
 import report_table as rt
 for cols in (32, 48, 60, 80, 100, 120, 200):
     w = rt.four_column_widths(max(32, cols))
+    assert sum(w) + 11 == min(cols, 144)
+    assert sum(rt.three_column_widths(cols)) + 8 == min(cols, 144)
     head, rule = rt.format_four_column_header(w, ("component", "installed", "available", "action"))
     print(head)
     print(rule)

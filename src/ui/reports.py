@@ -746,8 +746,9 @@ def print_memory_due(items, *, total: int, today) -> None:
             f"review since {record.review_after}" if item.due else "",
             f"expired after {record.valid_until}" if item.expired else "",
         ]
-        detail = " · ".join(part for part in (record.path, record.title, *flags) if part)
-        rows.append((record.id or record.date, detail, "stale" if item.expired else "check"))
+        scope = ", ".join(record.projects) or record.scope or record.type
+        detail = " · ".join(part for part in (record.title, *flags, record.path) if part)
+        rows.append((scope, detail, "stale" if item.expired else "check"))
     ok, check, miss = print_table(rows, wrap_details=True)
     print()
     if total > len(items):
@@ -755,6 +756,11 @@ def print_memory_due(items, *, total: int, today) -> None:
     print_note(
         f"UTC date {today.isoformat()}. Due and expired are derived: no record's status "
         "or file changed. Expired records drop out of default retrieval."
+    )
+    print_note(
+        "Inspect with agentbot memory show PATH. For a different project add --project SLUG. "
+        "Retire an obsolete project record from its own checkout with "
+        "agentbot memory project retire PATH. Use --json on the due list for full IDs."
     )
     print_rollup(ok=ok, check=check, miss=miss)
 

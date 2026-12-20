@@ -79,6 +79,23 @@ timing block naming the slowest components.
 
 ## Lifecycle update
 
+During an update with verified checkouts, Agentbot can skip an individual
+Skills CLI installation for an explicit global selection shared by Cursor,
+Codex and Claude. The source revision, selection, receipts, prepared files,
+installed files and both client links must agree. A missing link takes the
+normal repair path. Local edits still get overwrite protection. Wildcards
+and exclusions still use the full installer.
+
+The progress display times editor checks, remote control, the memory backup
+and vault checks separately. Both backup clones use Git pack transfer to
+reduce loose file operations on mounted drives. Each refresh still verifies
+object integrity, compares refs and validates a trial restore before switching
+generations.
+
+Run `agentbot memory due` to see record scope, title, review dates and path.
+Use `agentbot memory due --json` for full identifiers. A review reminder is
+independent of whether the backup succeeded.
+
 The lifecycle builds a read-only plan before it writes. The plan covers skill
 source reconciliation, optional integrations, registered workspaces, and
 global outputs. Apply verifies that planned inputs have not changed, confirms

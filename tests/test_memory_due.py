@@ -173,6 +173,9 @@ class DueCliTests(DueTestCase):
         rc, stdout = self._cli("memory", "due")
         self.assertEqual(0, rc)
         self.assertIn("no record's status", stdout)
+        self.assertIn("agentbot memory show PATH", stdout)
+        self.assertIn("own checkout", stdout)
+        self.assertIn("core/decisions/a.md", stdout)
         rc, stdout = self._cli("memory", "status", "--json")
         self.assertEqual((2, 1), (json.loads(stdout)["due"], json.loads(stdout)["expired"]))
 

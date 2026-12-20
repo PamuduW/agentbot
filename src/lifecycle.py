@@ -73,7 +73,7 @@ class Lifecycle:
     ) -> None:
         self.paths = paths
         self._command_runner = command_runner or CommandRunner()
-        self._integration_refresher = integration_refresher or self._refresh_integrations
+        self._integration_refresher = integration_refresher
         self.diagnostics = diagnostics or Diagnostics(paths)
         self.graphify = graphify or GraphifyIntegration(paths, runner=self._command_runner)
         self.boost = boost or BoostIntegration(paths, runner=self._command_runner)
@@ -231,7 +231,8 @@ class Lifecycle:
         return InstallOutcome(skills, graphify, boost, outputs, diagnostics, tuple(platform), mcp)
 
     def _refresh_integrations(
-        self, selected: frozenset[str] | None = None
+        self, selected: frozenset[str] | None = None, *,
+        stage: Callable[[str], None] | None = None,
     ) -> tuple[PlatformOutcome, ...]:
         """What install sets up beyond skills, refreshed by every update.
 
@@ -246,17 +247,23 @@ class Lifecycle:
 
         boost = self.boost.setup_if_cli_available() if chosen("boost") else self.boost.status()
         outcomes = [PlatformOutcome("boost", "Boost", boost.state, integration_result(boost.state))]
-        for key, name, _phase in self.PLATFORM_COMPONENTS:
+        for key, name, phase in self.PLATFORM_COMPONENTS:
             if key != "cli-config":  # the update already merged CLI config above
+                if stage:
+                    stage(phase if chosen(key) else f"Checking {name}")
                 outcomes.append(
                     self._apply_platform(key, name)
                     if chosen(key)
                     else self._read_platform(key, name)
                 )
+        if stage:
+            stage("Checking Codex Remote Control")
         remote_detail, remote_result = codex_remote_control.ensure(self.paths, self._command_runner)
         outcomes.append(
             PlatformOutcome("codex-remote", "Codex Remote Control", remote_detail, remote_result)
         )
+        if stage:
+            stage("Refreshing memory backup")
         backup_detail, backup_result = memory_backup.refresh(
             self.paths.root, self.paths.config_home
         )
@@ -265,6 +272,8 @@ class Lifecycle:
         )
         # Baseline, like the backup: a new release of the vault's checks
         # reaches every machine without `memory hook install`.
+        if stage:
+            stage("Checking vault hooks and adapted skills")
         hooks_detail, hooks_result = memory_hook.refresh(self.paths.root, self.paths.config_home)
         outcomes.append(PlatformOutcome("vault-hooks", "Vault checks", hooks_detail, hooks_result))
         # Read, not checked: the check ran against the verified source clones
@@ -515,12 +524,16 @@ class Lifecycle:
                     # After the Doctor gate, so a failed update never leaves
                     # these half-changed. Each surface reports its own state and
                     # none of them can fail the update.
-                    stage_begins("Refreshing editor and shell integrations")
-                    stage["platform"] = (
-                        self._integration_refresher()
-                        if selected is None
-                        else self._integration_refresher(selected=selected)
-                    )
+                    if self._integration_refresher is None:
+                        stage_begins("Refreshing Boost integration")
+                        stage["platform"] = self._refresh_integrations(selected, stage=stage_begins)
+                    else:
+                        stage_begins("Refreshing editor and shell integrations")
+                        stage["platform"] = (
+                            self._integration_refresher()
+                            if selected is None
+                            else self._integration_refresher(selected=selected)
+                        )
                     stage_begins("Update complete")
 
                 reconcile = self._reconcile_applier(
