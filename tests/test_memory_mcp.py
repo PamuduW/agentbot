@@ -126,6 +126,16 @@ class MemoryMcpTests(WritesTestCase):
         result = asyncio.run(facade.call_tool(name, arguments))
         return result, json.loads(result.content[0].text)
 
+    def test_capture_preserves_writer_advice_without_repeating_body(self):
+        fact = {**FACT, "body": "Long synthetic evidence. " * 85}
+        result, payload = self.call(self.facade(), "memory_capture", fact)
+        self.assertFalse(result.is_error)
+        self.assertTrue(payload["saved"])
+        self.assertIn("split", str(payload["warnings"]))
+        self.assertNotIn("Long synthetic", str(payload))
+        _, retry = self.call(self.facade(), "memory_capture", fact)
+        self.assertEqual(payload["receipt"], retry["receipt"])
+
     def test_capture_receipt_and_fresh_facade_recall(self):
         first, payload = self.call(self.facade(), "memory_capture", FACT)
         self.assertFalse(first.is_error)

@@ -238,6 +238,7 @@ class MemoryMcp:
                 "state": "committed-locally",
                 "saved": True,
                 "receipt": event["receipt"],
+                **({"warnings": event["warnings"]} if "warnings" in event else {}),
                 "sync": self._sync(),
             }
         reason = (event["reason"] or event["state"]) if event else "delivery-pending"

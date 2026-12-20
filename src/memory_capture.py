@@ -197,9 +197,12 @@ def save(
                 client=client,
                 capture=capture,
             )
-        return _result(
+        result = _result(
             written["op"],
             {**capture, "id": written["id"], "path": written["path"]},
             state="committed-locally",
             replayed=False,
         )
+        if written.get("warnings"):
+            result["warnings"] = written["warnings"]
+        return result

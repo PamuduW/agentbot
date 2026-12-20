@@ -394,9 +394,8 @@ class BriefLeadTests(unittest.TestCase):
             req = retrieve.Request(project="alpha")
             result = retrieve.brief(vault.root, req, today=TODAY)
             for path, lead in entries.items():
-                if path != "core/user/profile.md":
-                    self.assertIn(lead, result.text)
-                    self.assertIn(path, result.text)
+                self.assertIn(lead, result.text)
+                self.assertIn(path, result.text)
             self.assertLessEqual(result.tokens, 800)
             self.assertEqual(result.tokens, retrieve.estimate_tokens(result.text))
             eligible, _ = retrieve.candidates(vault.root, req, today=TODAY)
@@ -431,6 +430,44 @@ class BriefLeadTests(unittest.TestCase):
             self.assertTrue(lead.rstrip().endswith("word …"))
 
 
+class SearchEvidenceTests(unittest.TestCase):
+    def test_compound_tags_are_searchable_but_filters_remain_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = VaultFixture(Path(tmp) / "v")
+            vault.write(
+                "core/lessons/test.md", note(v3("lesson", uid(1), "global", tags=["build-cache"]))
+            )
+            result = retrieve.search(vault.root, "build cache", retrieve.Request())
+            self.assertEqual([4], [h.score for h in result.hits])
+            self.assertFalse(
+                retrieve.search(vault.root, "cache", retrieve.Request(tag="cache")).hits
+            )
+
+    def test_best_matching_line_shows_late_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = VaultFixture(Path(tmp) / "v")
+            vault.write(
+                "core/lessons/test.md",
+                note(
+                    v3("lesson", uid(1), "global"),
+                    "Deploy overview\n" + "intro " * 200 + "Déploy timeout" + " detail" * 150,
+                ),
+            )
+            (hit,) = retrieve.search(vault.root, "deploy timeout", retrieve.Request()).hits
+            self.assertEqual(2, hit.line)
+            self.assertIn("Déploy timeout", hit.excerpt)
+            self.assertLessEqual(len(hit.excerpt), retrieve.EXCERPT_MAX)
+
+    def test_show_labels_review_due_like_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = VaultFixture(Path(tmp) / "v")
+            path = "core/lessons/test.md"
+            vault.write(path, note(v3("lesson", uid(1), "global", review_after="2026-09-28")))
+            with patch.object(retrieve, "utc_today", return_value=TODAY):
+                hit, _ = retrieve.show(vault.root, path, retrieve.Request())
+            self.assertIn("review due", hit.labels)
+
+
 class UnsafeRecordTests(unittest.TestCase):
     def test_a_record_with_a_secret_or_a_bad_file_is_never_returned(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -458,6 +495,13 @@ class UnsafeRecordTests(unittest.TestCase):
 
 
 class RetrieveCliTests(RetrieveTestCase):
+    def test_profile_index_filter(self):
+        self.corpus.vault.write("core/user/profile.md", note(v3("profile", uid(777), "global")))
+        self.addCleanup((self.root / "core/user/profile.md").unlink)
+        rc, out = self._cli("memory", "search", "--type", "profile", "--json")
+        self.assertEqual(0, rc)
+        self.assertEqual(["profile"], [row["kind"] for row in json.loads(out)["results"]])
+
     def test_optional_refresh_failure_does_not_block_valid_recall(self) -> None:
         for code in (errno.EROFS, errno.EACCES):
             for command in (

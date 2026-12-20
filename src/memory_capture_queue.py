@@ -373,6 +373,8 @@ def drain(
             event = {"queue_id": entry["queue_id"], "state": state, "reason": reason}
             if state == "committed-locally":
                 event["receipt"] = result["receipt"]
+                if result.get("warnings"):
+                    event["warnings"] = result["warnings"]
             events.append(event)
     pending = sum(_belongs(item, vault, cwd, project["id"]) for item in entries)
     return {
