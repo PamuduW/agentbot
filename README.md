@@ -712,7 +712,12 @@ before ranking and bounding its output, so older accepted facts remain
 searchable. Matching is by shared words in any script, ignoring case and
 accents on Latin, Greek and Cyrillic letters; scripts written without spaces,
 such as Japanese, Chinese, Korean or Thai, match by character pairs. A hit
-means a shared word, not an answer. The brief and header-only index retain each
+means a shared word, not an answer. Search splits compound tags into words
+while `--tag` still requires the exact tag. The excerpt favors the line with
+the most distinct matching words and shows a matching section of long lines.
+Use `agentbot memory search --type profile` to find profile records.
+Both search and direct reads label records due for review.
+The brief and header-only index retain each
 pool's hot limit
 (64 per project, 32 global, 48 shared, newest first). Scope is never guessed:
 without `--project SLUG` only global and shared records are offered, and other
@@ -727,11 +732,16 @@ search's near-duplicate skip or per-project quota, and reports any past the
 limit as `over-limit`, so an agent can see what exists before reading anything. A
 bad request (an overlong query, a path outside scope) is refused as `refused`,
 never reported as a broken vault. A record over about 400 tokens is still
-written, with advice to split it into one record per idea. `brief` prints a disposable Markdown brief of 800 tokens by default
+written, with advice to split it into one record per idea. Fresh project
+captures surface writer advice (including similar titles and maintenance)
+in an optional `warnings` list on the CLI result, successful queue event
+or MCP response. Receipt replays do not regenerate that advice.
+
+`brief` prints a disposable Markdown brief of 800 tokens by default
 and at most 1,200 (four characters per token), with the project slice capped
 at 65%. Within the recent pools the brief gives a global preference and
 the current project's active context priority over newer records. It also
-reserves room for the newest project lesson and a shared record. Long entries
+reserves room for the newest project lesson, a shared record and the global profile. Long entries
 share the available space after shorter entries fit. A small budget can still
 omit records. Use `memory show PATH` to read a shortened entry in full.
 

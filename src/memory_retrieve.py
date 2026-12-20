@@ -158,6 +158,11 @@ def _lifecycle(record: Record, today: date) -> str | None:
     return None
 
 
+def _labels(state: str | None, *, due: bool) -> tuple[str, ...]:
+    labels = (state,) if state else ()
+    return (*labels, "review due") if due else labels
+
+
 def candidates(
     root: Path, request: Request, *, today: date | None = None, recent_only: bool = True
 ) -> tuple[list[tuple[Record, str, tuple[str, ...]]], Retrieval]:
@@ -193,9 +198,7 @@ def candidates(
         if state is not None and not request.history:
             exclude(state)
             continue
-        labels: tuple[str, ...] = (state,) if state else ()
-        if record.due(day):
-            labels = (*labels, "review due")
+        labels = _labels(state, due=record.due(day))
         key = pool if pool != "other" else f"other:{','.join(record.projects)}"
         pools.setdefault(key, []).append((record, pool, labels))
 
@@ -262,22 +265,28 @@ def _body(root: Path, record: Record) -> str:
     return "\n".join(lines[end + 1 :])
 
 
+def _excerpt(line: str, terms: set[str]) -> str:
+    if len(line) <= EXCERPT_MAX:
+        return line
+    # Overlap windows so a phrase spanning the first cutoff can still be shown.
+    starts = range(0, len(line), EXCERPT_MAX // 2)
+    start = max(starts, key=lambda i: len(terms & _terms(line[i : i + EXCERPT_MAX])))
+    return line[start : start + EXCERPT_MAX]
+
+
 def _match(root: Path, record: Record, terms: set[str]) -> tuple[float, int | None, str]:
-    body = _body(root, record)
-    title, tags = _terms(record.title), set(record.tags)
+    title, tags = _terms(record.title), _terms(" ".join(record.tags))
     score = 3.0 * len(terms & title) + 2.0 * len(terms & tags)
-    first_line: int | None = None
+    best_line: int | None = None
+    best_text = ""
+    best_hits: set[str] = set()
     body_hits = set()
-    for number, line in enumerate(body.split("\n"), 1):
+    for number, line in enumerate(_body(root, record).split("\n"), 1):
         found = terms & _terms(line)
-        if found and first_line is None:
-            first_line = number
+        if len(found) > len(best_hits):
+            best_line, best_text, best_hits = number, line.strip(), found
         body_hits |= found
-    score += len(body_hits)
-    excerpt = ""
-    if first_line is not None:
-        excerpt = body.split("\n")[first_line - 1].strip()[:EXCERPT_MAX]
-    return score, first_line, excerpt
+    return score + len(body_hits), best_line, _excerpt(best_text, best_hits)
 
 
 def _project_key(hit: Hit) -> str:
@@ -407,12 +416,11 @@ def show(
         raise MemoryRequestError(
             f"{relative} is scoped to another project; name it with --project or ask --cross-project"
         )
-    state = _lifecycle(record, utc_today())
+    day = utc_today()
+    labels = _labels(_lifecycle(record, day), due=record.due(day))
     body = _body(root, record)
     encoded = body.encode("utf-8")[:max_bytes]
-    return Hit(record, pool, 0.0, labels=(state,) if state else ()), encoded.decode(
-        "utf-8", "ignore"
-    )
+    return Hit(record, pool, 0.0, labels=labels), encoded.decode("utf-8", "ignore")
 
 
 # --- Brief -------------------------------------------------------------------
@@ -506,11 +514,12 @@ def brief(
     by_pool.get("global", []).sort(key=lambda hit: hit.record.type != "preference")
     by_pool.get("project", []).sort(key=lambda hit: hit.record.type != "context")
     order = _reserved(by_pool)
-    for hit in by_pool.get("project", []):
-        if hit.record.type == "lesson":
-            if hit not in order:
-                order.append(hit)
-            break
+    for pool, kind in (("project", "lesson"), ("global", "profile")):
+        for hit in by_pool.get(pool, []):
+            if hit.record.type == kind:
+                if hit not in order:
+                    order.append(hit)
+                break
     reserved = [_item_text(root, hit) for hit in order]
     costs = [estimate_tokens(text) + 1 for text in reserved]
     project_costs = [
