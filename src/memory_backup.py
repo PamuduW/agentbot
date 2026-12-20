@@ -243,8 +243,10 @@ def _backup(vault: Path, destination: Path, *, apply: bool, assurance: str) -> B
     _private_dir(generation)
     published = False
     try:
+        # Transfer reachable history as a pack instead of copying loose objects
+        # individually across the WSL mount for both the mirror and trial.
         mirror = generation / MIRROR
-        clone = _run("clone", "--quiet", "--mirror", "--no-hardlinks", str(vault), str(mirror))
+        clone = _run("clone", "--quiet", "--mirror", "--no-local", str(vault), str(mirror))
         if clone.returncode != 0:
             raise MemoryVaultError("git clone --mirror failed")
         result.findings = _verify(mirror, result.refs)
@@ -289,7 +291,7 @@ def _verify(mirror: Path, expected: dict[str, str]) -> int:
     trial = mirror.parent / ".trial-restore"
     shutil.rmtree(trial, ignore_errors=True)
     try:
-        if _run("clone", "--quiet", "--no-hardlinks", str(mirror), str(trial)).returncode != 0:
+        if _run("clone", "--quiet", "--no-local", str(mirror), str(trial)).returncode != 0:
             raise MemoryVaultError("a trial clone of the new mirror failed")
         return len(validate(trial).findings)
     finally:

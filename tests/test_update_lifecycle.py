@@ -577,7 +577,11 @@ class IntegrationRefreshTests(unittest.TestCase):
                 ) as backup,
                 mock.patch("src.memory_hook.refresh", return_value=("current", "ok")),
             ):
-                outcomes = lifecycle._refresh_integrations()
+                phases = []
+                outcomes = lifecycle._refresh_integrations(stage=phases.append)
+                self.assertIn("Refreshing memory backup", phases)
+                self.assertIn("Checking Codex Remote Control", phases)
+                self.assertIn("Refreshing VS Code", phases)
 
         self.assertEqual(["vscode", "cursor"], surfaced)  # CLI config is merged once, earlier
         self.assertEqual(

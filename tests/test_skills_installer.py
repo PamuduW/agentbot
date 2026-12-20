@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -358,6 +359,34 @@ sources:
 
         lock = json.loads(lock_file.read_text(encoding="utf-8"))
         self.assertEqual(revision, lock["skills"]["alpha"]["sourceRevision"])
+
+        from src.skills_installer import install_all
+        from src.skills_sources import SkillsSourcesConfig
+
+        paths = agentbot_paths(self.root)
+        paths = replace(paths, agents_home=lock_file.parent)
+        config = SkillsSourcesConfig(1, ["codex", "claude-code", "cursor"], "global", [source])
+        links = [paths.codex_home / "skills/alpha", paths.claude_home / "skills/alpha"]
+        for link in links:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(installed, target_is_directory=True)
+
+        def update():
+            return install_all(config, checkouts={"source": checkout},
+                               global_lock_file=lock_file, paths=paths)[0]
+
+        mock_install.reset_mock()
+        self.assertTrue(update().skipped)
+        mock_install.assert_not_called()
+        links[0].unlink()
+        self.assertFalse(update().skipped)
+        mock_install.assert_called_once()
+        links[0].symlink_to(installed, target_is_directory=True)
+        (installed / "SKILL.md").write_text("personal edit")
+        from src.skills_installer import SkillsInstallError
+        with self.assertRaises(SkillsInstallError):
+            update()
+        mock_install.assert_called_once()
 
     def test_pinned_clone_restores_the_reviewed_commit(self) -> None:
         from src.skills_installer import _clone_pinned_source
