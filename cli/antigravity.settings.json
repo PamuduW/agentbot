@@ -1,11 +1,11 @@
 {
   "agentMode": "auto",
-  "allowNonWorkspaceAccess": true,
+  "allowNonWorkspaceAccess": false,
   "artifactReviewPolicy": "agent-decides",
-  "enableTerminalSandbox": false,
+  "enableTerminalSandbox": true,
   "notifications": true,
   "runningLightSpeed": "off",
   "showFeedbackSurvey": false,
-  "toolPermission": "always-proceed",
+  "toolPermission": "proceed-in-sandbox",
   "verbosity": "low"
 }

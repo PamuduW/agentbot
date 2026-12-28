@@ -133,39 +133,46 @@ Set it to `"user"` to have Codex ask the operator again. Source: OpenAI's
 auto-review page, `learn.chatgpt.com/docs/sandboxing/auto-review`.
 
 Antigravity's desired state holds `agentMode: auto`,
-`allowNonWorkspaceAccess: true`, `artifactReviewPolicy: agent-decides`,
-`enableTerminalSandbox: false`, notifications, `runningLightSpeed: off`, the
-feedback survey, `toolPermission: always-proceed`, and verbosity (keys from
+`allowNonWorkspaceAccess: false`, `artifactReviewPolicy: agent-decides`,
+`enableTerminalSandbox: true`, notifications, `runningLightSpeed: off`, the
+feedback survey, `toolPermission: proceed-in-sandbox`, and verbosity (keys from
 the official settings page, `antigravity.google/docs/settings?tab=cli`; `agy`
 writes only values that differ from its defaults). Current vendor schema
 describes `agent-decides` as behaving like `asks-for-review`; it does not
 guarantee automatic artifact approval.
 
-**Approvals, decided 2026-12-08.** Antigravity keeps `toolPermission:
-always-proceed` with the terminal sandbox off (`enableTerminalSandbox: false`,
-declared so a merge also turns off a sandbox enabled earlier) and
-`allowNonWorkspaceAccess: true`. Commands run unprompted and unconfined. `auto`
-mode is unavailable on this account ("not available for this account;
-continuing in the default mode").
+**Approvals, decided 2026-12-28.** Antigravity keeps native `auto` mode with
+the terminal sandbox enabled. Normal sandboxed commands run without prompts.
+Auto mode evaluates commands that need to leave it. Where auto is unavailable,
+`proceed-in-sandbox` still runs contained terminal commands automatically and
+requests review for commands outside the sandbox. If the platform lacks sandbox
+support, the vendor documents that it behaves like `request-review`.
 
-`proceed-in-sandbox` with the terminal sandbox was tried the same day and
-reverted. On WSL2 with 1.5.26 it confined writes to the workspace and blocked
-the network, but the sandbox shows only part of `~/.local`. Ten Dotfiles
-commands in `~/.local/bin` link into `~/.local/share` and were not found inside
-it, among them `playwright-cli`, `graphify`, `mmdc`, `markdownlint-cli2` and
-`cspell`. The Playwright acceptance page failed with `command not found` (exit
-127), the skill's `npx` fallback failed without DNS, and no prompt offered to
-leave the sandbox in print mode. The binary has no setting that adds paths or
-network to the sandbox. Revisit when it does (see the workspace's deferred
-work). Source: `antigravity.google/docs/permissions` and
-`antigravity.google/docs/sandbox`.
+On home WSL with CLI 1.6.4, session-only overrides to these settings isolated
+the user, mount and network namespaces, allowed a workspace write, blocked
+an outside-workspace home write and public DNS access, and ran Graphify.
+The global Dotfiles npm tool prefixes under `~/.local/share/dotfiles-npm`
+remain hidden. Playwright CLI and Mermaid CLI are unavailable at their normal
+global paths in the sandbox. A disposable workspace-local copy of the installed
+Node, npm tool packages and Chrome headless shell ran without prompting in
+auto mode, rendered an SVG and passed a local Playwright page interaction
+and PNG screenshot. A loopback server and browser commands ran in the same
+terminal invocation and network namespace. This fixture required no downloads
+or global tool changes. The vendor schema has no read-only tool-path
+mount setting. Do not add the managed tool directories as writable workspaces
+or grant blanket unsandboxed command permissions. Use the client's normal
+review for outside-sandbox tool execution when needed and authorized. Work
+laptop acceptance remains separate. Sources: [terminal sandbox](https://antigravity.google/docs/sandbox/?tab=cli)
+and [settings schema](https://antigravity.google/schemas/v1/settings.json).
 
 Cursor keeps `approvalMode: unrestricted`, the operator's choice of
 2026-11-10. The installed CLI (2026.12.04) accepts only `unrestricted` or
 `allowlist`; Auto-review exists only as the `--auto-review` flag. Its
-`sandbox.mode: "enabled"` would confine commands without prompts, but it is not
-declared yet: Cursor runs on the work laptop, where the sandbox has not been
-tested, and it blocks network access by default.
+`sandbox.mode: "enabled"` remains undeclared. The December 17 work-laptop
+probe (2026.12.15) allowed an outside-workspace home write; the new home
+CLI 2026.12.23 is signed out, so it cannot establish a live retest. Cursor's
+native auto-review flag remains a session option; no persistent change is made
+until the signed-in acceptance demonstrates confinement and tool compatibility.
 `trustedWorkspaces` stays per machine, because it lists local paths.
 The checked Antigravity CLI settings documentation does not establish a
 native-memory disable switch. Treat that control as unverified; instruction
