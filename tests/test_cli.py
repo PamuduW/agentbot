@@ -779,10 +779,18 @@ class CliTests(unittest.TestCase):
         )
         service_type.return_value = service
 
-        rc, stdout, _stderr = run_cli_main(["agentbot", "update", "--yes"])
+        from src.cli import print_header
+
+        events = []
+        with patch("src.cli.stop_progress_animation", side_effect=lambda: events.append("stop")), \
+             patch("src.cli.print_header", side_effect=lambda title, *args: (
+                 events.append(title), print_header(title, *args)
+             )):
+            rc, stdout, _stderr = run_cli_main(["agentbot", "update", "--yes"])
 
         self.assertEqual(1, rc)
         self.assertIn("Graphify: skill setup failed", stdout)
+        self.assertLess(events.index("stop"), events.index("Update result"))
 
     @patch("src.cli.default_paths")
     @patch("src.cli.Lifecycle")

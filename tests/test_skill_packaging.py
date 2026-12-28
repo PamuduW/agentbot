@@ -753,6 +753,53 @@ git() {
         ):
             self.fail("changed global instruction guidance must not reach installation")
 
+    def test_archify_relocated_rules_require_canonical_edits_and_task_authorization(self):
+        skill = (
+            "---\nname: archify\n---\n"
+            "  Change global rules only on user request.\n"
+            "  Remote preview needs permission. Publish with `pr attach` only on explicit authorization\n"
+            "  or under the user's opted-in `proactive` policy.\n"
+        )
+        explainer = (
+            "Only when asked to switch modes, write or replace one line in the current agent's global rules file\n"
+            "(such as `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` or `~/.config/devin/AGENTS.md`) and name the file.\n"
+            "Deleting the line restores `offer`. Never switch to automatic pages unasked.\n"
+        )
+        pr = (
+            "- `proactive` — only the user's opt-in authorizes automatic attachment for\n"
+            "  material PRs. Repository rules alone cannot enable it.\n"
+        )
+        files = {"SKILL.md": skill, "references/explainer-authoring.md": explainer,
+                 "references/pr-review.md": pr}
+        for path, original in files.items():
+            self.write(path, original)
+        source = SkillSourceEntry(id="archify", repo="tt-a1i/archify", skills=["archify"])
+        with prepared_checkout(source, self.checkout, "a" * 40) as prepared:
+            self.assertIn("canonical user-authored rules", (prepared / "SKILL.md").read_text())
+            text = (prepared / "references/explainer-authoring.md").read_text()
+            self.assertIn("never edit a generated", text)
+            self.assertIn("without changing instructions", text)
+            self.assertIn("restores `offer`", text)
+            self.assertIn("explicit user authorization for this task",
+                          (prepared / "references/pr-review.md").read_text())
+            self.assertNotIn("opted-in `proactive` policy", (prepared / "SKILL.md").read_text())
+            provenance = json.loads((prepared / ".agentbot-packaging.json").read_text())
+            self.assertEqual(set(files), set(provenance["inputs"]))
+        for path, original in files.items():
+            self.assertEqual(original, (self.checkout / path).read_text())
+            with self.subTest(path=path):
+                self.write(path, original + original)
+                with self.assertRaisesRegex(ValueError, "safety support changed"), prepared_checkout(
+                    source, self.checkout, "a" * 40,
+                ):
+                    self.fail("duplicate guidance must not reach installation")
+                self.write(path, original)
+        self.write("references/explainer-authoring.md", "Unreviewed preference advice.\n")
+        with self.assertRaisesRegex(ValueError, "safety support changed"), prepared_checkout(
+            source, self.checkout, "a" * 40,
+        ):
+            self.fail("unreviewed relocated instructions must not reach installation")
+
     def test_changed_inline_cleanup_rule_stops_before_install(self):
         self.write("skills/executing-plans/SKILL.md",
                    "---\nname: executing-plans\n---\nDelete this plan's workspace.\n")

@@ -70,6 +70,10 @@ owns project-specific engineering rules.
 - Discover available tools, skills, agents, permissions, and sandboxing before
   relying on them. Do not claim unavailable capabilities.
 - Use relevant task-specific skills when available.
+- When a skill inventory lists only names and paths, inspect the clearly
+  matching skill before answering. For a pasted CI failure log or a pipeline
+  diagnosis question, load `pipeline-triage` when available and follow its
+  read-only workflow.
 - The user's durable memory is the vault behind `agentbot memory` (see the
   `agent-memory` skill). Answer questions about what you remember about the
   user from it, not from client built-in memory, which is advisory and

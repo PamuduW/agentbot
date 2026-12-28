@@ -1629,11 +1629,14 @@ def _handle_update(context: CommandContext) -> int:
     log_legend()
     print()
     applying = InstallLog(sentinel="Update complete")
-    outcome = context.lifecycle.apply_update(
-        plan,
-        progress=applying.stage,
-        **({"components": components} if components is not None else {}),
-    )
+    try:
+        outcome = context.lifecycle.apply_update(
+            plan,
+            progress=applying.stage,
+            **({"components": components} if components is not None else {}),
+        )
+    finally:
+        stop_progress_animation()
     # One result block, closing on one rollup. The outcome, the reconciliation
     # and the resync each used to print their own, and the resync brought a
     # second `=== Workspace resync ===` heading with it -- so one update ended

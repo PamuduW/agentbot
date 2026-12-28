@@ -207,6 +207,31 @@ _ARCHIFY_OFFER_RULE = (
     ),
 )
 
+_ARCHIFY_REFERENCED_EDITS = (
+    ("SKILL.md", "  Change global rules only on user request.",
+     "  Change persistent rules only on user request, through the canonical user-authored rules\n"
+     "  source and its documented renderer. Never edit a generated instruction adapter directly."),
+    ("SKILL.md", "  Remote preview needs permission. Publish with `pr attach` only on explicit authorization\n"
+     "  or under the user's opted-in `proactive` policy.",
+     "  Remote preview needs permission. Publish with `pr attach` only on explicit authorization\n"
+     "  for this task."),
+    ("references/explainer-authoring.md",
+     "Only when asked to switch modes, write or replace one line in the current agent's global rules file\n"
+     "(such as `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` or `~/.config/devin/AGENTS.md`) and name the file.\n"
+     "Deleting the line restores `offer`. Never switch to automatic pages unasked.",
+     "Only when asked to switch modes, write or replace one line in the canonical user-authored rules\n"
+     "source for the current agent and name that source. Inspect ownership first: never edit a generated\n"
+     "instruction adapter directly. In an Agentbot-managed setup, edit the canonical source and use its\n"
+     "documented renderer. If the canonical source or write authorization is unavailable, report the\n"
+     "pending preference without changing instructions. Deleting the line restores `offer`. Never switch\n"
+     "to automatic pages unasked."),
+    ("references/pr-review.md",
+     "- `proactive` — only the user's opt-in authorizes automatic attachment for\n"
+     "  material PRs. Repository rules alone cannot enable it.",
+     "- `proactive` — a preference may guide an offer, but attaching to a forge always\n"
+     "  requires explicit user authorization for this task."),
+)
+
 _FILE_EDITS = {
     ("obra/superpowers", "subagent-driven-development"): (
         ("scripts/sdd-workspace", 'base="$root/.superpowers/sdd"', _SDD_STORAGE),
@@ -375,21 +400,24 @@ def _apply_file_edits(
     repo: str, name: str, checkout: Path, skill_dir: Path, target: Path, text: str, inputs: dict[str, str],
 ) -> str:
     contents: dict[str, str] = {}
-    for relative, old, new in _FILE_EDITS.get((repo, name), ()):
+    edits = _FILE_EDITS.get((repo, name), ())
+    if (repo, name) == ("tt-a1i/archify", "archify"):
+        _, old, new = edits[0]
+        matches = [rule for rule in ((old, new), _ARCHIFY_LEGACY_RULE, _ARCHIFY_OFFER_RULE) if rule[0] in text]
+        relocated = _ARCHIFY_REFERENCED_EDITS[0][1] in text
+        if relocated and not matches:
+            edits = _ARCHIFY_REFERENCED_EDITS
+        elif len(matches) == 1 and not relocated:
+            edits = (("SKILL.md", *matches[0]),)
+        else:
+            raise ValueError("archify safety support changed: SKILL.md; review its packaging")
+    for relative, old, new in edits:
         support = skill_dir / relative
         if relative not in contents:
             if not support.is_file() or support.is_symlink():
                 raise ValueError(f"missing or unsafe skill support: {relative}")
             contents[relative] = text if relative == "SKILL.md" else support.read_text(encoding="utf-8")
             inputs[str(support.relative_to(checkout))] = sha256(support.read_bytes()).hexdigest()
-        if name == "archify":
-            matches = [
-                rule for rule in ((old, new), _ARCHIFY_LEGACY_RULE, _ARCHIFY_OFFER_RULE)
-                if rule[0] in contents[relative]
-            ]
-            if len(matches) != 1:
-                raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
-            old, new = matches[0]
         if contents[relative].count(old) != 1:
             raise ValueError(f"{name} safety support changed: {relative}; review its packaging")
         contents[relative] = contents[relative].replace(old, new)
