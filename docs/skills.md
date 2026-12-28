@@ -328,11 +328,14 @@ the skill does not check GitHub for a newer release on every render. Agentbot
 installs only the skill; it is name-only in Claude.
 
 Packaging recognizes the reviewed legacy, proactive-default and offer-default
-preference instructions. It preserves each version's modes while directing
+preference instructions, including the v3.5 variant that moves preference
+editing into `references/explainer-authoring.md`. It preserves each version's modes while directing
 persistent preference edits to the canonical user-authored rules source and
-its renderer. Unknown, repeated or mixed instruction variants stop installation
+its renderer. The v3.5 PR guidance requires explicit task authorization for
+remote attachment. Unknown, repeated or mixed instruction variants stop installation
 for review. The offer-default wording was reviewed at upstream commit
-`3dccf81688933b5a019b2487c806ccf2c54e840b`.
+`3dccf81688933b5a019b2487c806ccf2c54e840b`; the relocated wording was reviewed
+at `4bf3d33a43a7f95e8c0af6c6194eafda4fcc8c87`.
 
 ## Playwright CLI
 
