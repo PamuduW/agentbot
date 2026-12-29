@@ -108,13 +108,14 @@ class DiagnosticsTests(unittest.TestCase):
 
         from src.cli import print_status_json
         from src.diagnostics import Diagnostics
+        from src.shared_paths import CONTRACT_REQUIRED
 
         with isolated_agentbot_paths() as (root, paths):
             shared = root.parent / "selected-shared"
             colors = shared / "scripts/lib/shared/tui/colors.sh"
             colors.parent.mkdir(parents=True)
             colors.touch()
-            (shared / "CONTRACT").write_text("5\n")
+            (shared / "CONTRACT").write_text(f"{CONTRACT_REQUIRED}\n")
             write_skills_manifest(root)
             caller = root.parent / "caller"
             caller.mkdir()
@@ -142,7 +143,7 @@ class DiagnosticsTests(unittest.TestCase):
                 print_status_json(Diagnostics(paths))
             status = json.loads(stdout.getvalue())
             self.assertEqual({"root": str(root), "revision": heads[0]}, status.get("agentbot_checkout"))
-            self.assertEqual({"root": str(shared), "revision": heads[1], "contract": 5},
+            self.assertEqual({"root": str(shared), "revision": heads[1], "contract": CONTRACT_REQUIRED},
                              status.get("shared_checkout"))
 
     def test_status_counts_only_manual_prune_candidates(self) -> None:

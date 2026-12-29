@@ -19,6 +19,9 @@ if [[ -z "${DOTFILES_SHARED_LIB:-}" ]]; then
 	dotfiles_shared_require "$AGENTBOT_HOME" || exit 1
 fi
 # shellcheck source=/dev/null
+source "$DOTFILES_SHARED_LIB/macos_session.sh"
+macos_session_enter "${BASH_SOURCE[0]}" "$@" || exit 1
+# shellcheck source=/dev/null
 source "$DOTFILES_SHARED_LIB/tui/tty.sh"
 # shellcheck source=/dev/null
 source "$AGENTBOT_HOME/scripts/lib/python_env.sh"

@@ -10,6 +10,9 @@ REPO_ROOT="$AGENTBOT_HOME"
 # shellcheck source=scripts/lib/shared_resolve.sh
 source "${REPO_ROOT}/scripts/lib/shared_resolve.sh"
 dotfiles_shared_require "$REPO_ROOT" || exit 1
+# shellcheck source=/dev/null
+source "$DOTFILES_SHARED_LIB/macos_session.sh"
+macos_session_enter "${BASH_SOURCE[0]}" "$@" || exit 1
 
 # shellcheck source=scripts/lib/github_token.sh
 source "${REPO_ROOT}/scripts/lib/github_token.sh"
