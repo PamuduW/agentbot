@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from .atomic_io import write_text_atomic
+from .atomic_io import current_text, retry_if_changed, write_text_atomic
 from .command_runner import CommandRunner
 from .host import on_mac
 
@@ -478,14 +478,15 @@ def _append_key(text: str, key: str, rendered: str) -> str:
     return head + entry + text[close:]
 
 
+@retry_if_changed
 def apply_settings(path: Path, desired: dict[str, object]) -> SettingsPlan:
     """Merge owned keys into a settings file, backing the original up first."""
+    before = current_text(path)
     plan = plan_settings(path, desired)
     if plan.unreadable or plan.is_noop:
         return plan
-    original = path.read_text(encoding="utf-8") if path.is_file() else "{}\n"
-    merged = merge_settings_text(original, desired)
-    write_text_atomic(path, merged, backup=True)
+    merged = merge_settings_text(before if path.is_file() else "{}\n", desired)
+    write_text_atomic(path, merged, backup=True, replacing=before)
     return plan
 
 

@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from .atomic_io import retry_if_changed
 from .host import on_mac
 from .mcp_catalog import load_mcp_catalog
 from .mcp_models import (
@@ -115,6 +116,7 @@ class McpService:
                         self._item(entry.id, client, entry.name, "not-selected", "not selected")
                     )
                     continue
+                from .mcp_reconcile import from_another_home
                 from .mcp_render import entry_fingerprint
 
                 try:
@@ -134,6 +136,9 @@ class McpService:
                         if native is not None
                         else "not selected"
                     )
+                elif from_another_home(record, destination):
+                    status = "managed-drift"
+                    detail = "registered in another home folder; run 'agentbot install'"
                 elif record.destination != str(destination) or native is None:
                     status = "managed-drift"
                     detail = "owned entry is missing or its destination changed"
@@ -252,12 +257,10 @@ class McpService:
                 admitted=admitted, current=current, blocked=blocked, retired=retired
             )
 
-        from .mcp_reconcile import apply_mcp_plan
-
         operation_id = None
         for plan in plans:
             if any(item.state == "absent" for item in plan.items):
-                operation_id = apply_mcp_plan(self._context(), plan)
+                operation_id = self._apply("setup", plan.selection, plan.targets)
         return McpInstallOutcome(
             admitted=admitted,
             current=current,
@@ -316,9 +319,7 @@ class McpService:
         if not selection:
             raise ValueError("select at least one MCP server")
         self._require_confirmation(confirmed)
-        from .mcp_reconcile import apply_mcp_plan
-
-        return apply_mcp_plan(self._context(), self.plan(selection, targets))
+        return self._apply("setup", selection, targets)
 
     def off(
         self,
@@ -330,10 +331,16 @@ class McpService:
         if not selection:
             raise ValueError("select at least one MCP server")
         self._require_confirmation(confirmed)
-        context = self._context()
+        return self._apply("off", selection, targets)
+
+    @retry_if_changed
+    def _apply(
+        self, action: Literal["setup", "off"], selection: Sequence[str], targets: Sequence[str]
+    ) -> str:
         from .mcp_reconcile import apply_mcp_plan
 
-        return apply_mcp_plan(context, self.plan_off(selection, targets))
+        plan = self.plan if action == "setup" else self.plan_off
+        return apply_mcp_plan(self._context(), plan(selection, targets))
 
     def restore(self, operation_id: str, *, confirmed: bool) -> None:
         self._require_confirmation(confirmed)

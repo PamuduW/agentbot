@@ -968,8 +968,13 @@ Ownership records live in private mode-`0600` state under
 `${XDG_CONFIG_HOME:-$HOME/.config}/agentbot/mcp.json`. Each operation snapshots
 all selected client files and state under a mode-`0700`
 `backups/mcp/OPERATION_ID/` directory before writing. A failed multi-client
-operation restores every original file; deliberate restore refuses if a
-destination changed afterward.
+operation restores every original file, except one that another program saved in
+the meantime: that file is kept and named in the error. Deliberate restore
+refuses if a destination changed afterward. One operation runs at a time.
+
+Records copied from a machine with another home folder are registered again by
+`agentbot install`, as long as the recorded file does not exist here and the
+entry is still the one Agentbot wrote.
 
 ### Filtered knowledge overlays
 

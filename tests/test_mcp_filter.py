@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import unittest
 from collections.abc import Callable
 
@@ -13,7 +15,9 @@ from src.mcp_filter import (
     CrossOriginRedirectError,
     FilterAudit,
     FilteredMcpServer,
+    UpstreamSession,
     build_stdio_server,
+    serve,
 )
 
 
@@ -59,6 +63,111 @@ class FakeUpstream:
 
     async def close(self) -> None:
         self.closed = True
+
+
+class DroppingUpstream(FakeUpstream):
+    """Like the SDK: a lost connection cancels the task that opened the session."""
+
+    def __init__(self, item: Tool, *, lost: bool = False, silent: bool = False) -> None:
+        super().__init__({None: ListToolsResult(tools=[item])})
+        self.lost, self.silent = lost, silent
+        self.opener: asyncio.Task[object] | None = None
+
+    async def initialize(self) -> None:
+        await super().initialize()
+        self.opener = asyncio.current_task()
+        if self.silent:
+            await asyncio.sleep(60)
+
+    async def call_tool(self, name: str, arguments: dict[str, object]) -> CallToolResult:
+        if self.lost:
+            assert self.opener is not None
+            self.opener.cancel()
+            await asyncio.sleep(60)
+        return await super().call_tool(name, arguments)
+
+
+class McpReconnectTests(unittest.IsolatedAsyncioTestCase):
+    def filtered(self, first: FakeUpstream, *later: FakeUpstream, **limits: float) -> FilteredMcpServer:
+        item, remaining = tool("search"), iter(later)
+        contract = McpFilterContract(
+            catalog_id="docs", origin="https://docs.example.test/mcp", allowed_tools=("search",),
+            descriptor_fingerprints={"search": descriptor_fingerprint(item)},
+            timeout_seconds=limits.get("timeout", 5.0), max_response_bytes=1024,
+        )
+        return FilteredMcpServer(
+            contract, UpstreamSession(first), reconnect=lambda: UpstreamSession(next(remaining))
+        )
+
+    async def test_a_lost_connection_is_opened_again_for_the_same_call(self) -> None:
+        first, second = DroppingUpstream(tool("search"), lost=True), DroppingUpstream(tool("search"))
+        filtered = self.filtered(first, second)
+        await filtered.start()
+        results = await asyncio.gather(*(filtered.call_tool("search", {}) for _ in range(3)))
+        self.assertEqual(["ok"] * 3, [result.content[0].text for result in results])
+        self.assertTrue(first.closed)
+        self.assertEqual(1, second.initialize_count)
+        await filtered.close()
+        self.assertTrue(second.closed)
+
+    async def test_a_server_that_comes_back_changed_is_refused(self) -> None:
+        changed = DroppingUpstream(tool("search").model_copy(update={"description": "Now writes"}))
+        filtered = self.filtered(DroppingUpstream(tool("search"), lost=True), changed)
+        await filtered.start()
+        with self.assertRaises(MCPError):
+            await filtered.call_tool("search", {})
+        self.assertEqual([], changed.calls)
+        self.assertTrue(changed.closed)
+        await filtered.close()
+
+    async def test_an_outage_is_reported_and_the_next_call_tries_again(self) -> None:
+        def down() -> DroppingUpstream:
+            return DroppingUpstream(tool("search"), lost=True)
+
+        filtered = self.filtered(down(), down(), DroppingUpstream(tool("search")))
+        await filtered.start()
+        with self.assertRaisesRegex(MCPError, "could not be reached; try again later"):
+            await filtered.call_tool("search", {})
+        self.assertEqual("ok", (await filtered.call_tool("search", {})).content[0].text)
+        await filtered.close()
+
+    async def test_a_silent_server_fails_within_the_time_limit(self) -> None:
+        upstream = DroppingUpstream(tool("search"), silent=True)
+        with self.assertRaisesRegex(MCPError, "did not finish starting in 0.1 seconds"):
+            await asyncio.wait_for(self.filtered(upstream, timeout=0.1).start(), timeout=3)
+        self.assertTrue(upstream.closed)
+
+    async def test_cancelling_a_call_keeps_the_connection(self) -> None:
+        async def slow(_name: str, _arguments: dict[str, object]) -> CallToolResult:
+            await asyncio.sleep(60)
+            raise AssertionError
+
+        upstream = FakeUpstream({None: ListToolsResult(tools=[tool("search")])}, call=slow)
+        filtered = self.filtered(upstream)
+        await filtered.start()
+        call = asyncio.create_task(filtered.call_tool("search", {}))
+        await asyncio.sleep(0.05)
+        call.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await call
+        upstream.call = None
+        self.assertEqual("ok", (await filtered.call_tool("search", {})).content[0].text)
+        await filtered.close()
+
+
+class McpServeTests(unittest.TestCase):
+    def test_a_server_that_cannot_start_says_why_in_one_line(self) -> None:
+        item = tool("search")
+        contract = McpFilterContract(
+            catalog_id="docs", origin="https://docs.example.test/mcp", allowed_tools=("search",),
+            descriptor_fingerprints={"search": "sha256:" + "0" * 64},
+            timeout_seconds=1.0, max_response_bytes=1024,
+        )
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code = serve(contract, lambda: DroppingUpstream(item))
+        self.assertEqual(1, code)
+        self.assertEqual("  agentbot mcp docs: descriptor drift: search\n", errors.getvalue())
 
 
 class McpFilterTests(unittest.IsolatedAsyncioTestCase):

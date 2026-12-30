@@ -21,7 +21,7 @@ from src.cli_config import (
     read_desired,
 )
 from src.vscode import strip_jsonc
-from tests.support import agentbot_paths
+from tests.support import agentbot_paths, another_program_saves
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -414,6 +414,41 @@ class CliConfigTests(unittest.TestCase):
             report = apply(self.paths)
         self.assertFalse(report.applied)
         self.assertEqual("old", self._read_config("claude")["model"])
+
+    def test_a_setting_the_agent_saves_meanwhile_survives(self) -> None:
+        self._write_config("claude", '{"model": "old"}')
+        self._declare("claude", '{"model": "new"}')
+        path = self.clis["claude"].config_path
+        with another_program_saves(path, '{"model": "old", "theirs": 1}'):
+            self.assertTrue(apply(self.paths).applied)
+        self.assertEqual({"model": "new", "theirs": 1}, self._read_config("claude"))
+
+    def test_a_file_that_never_stops_changing_is_reported_and_kept(self) -> None:
+        self._write_config("claude", '{"model": "old"}')
+        self._declare("claude", '{"model": "new"}')
+        path = self.clis["claude"].config_path
+        with another_program_saves(path, '{"model": "old", "theirs": COUNT}', every_time=True):
+            report = apply(self.paths)
+        self.assertIn("changed while Agentbot was updating it", report.failures[0])
+        self.assertEqual({"model": "old", "theirs": 3}, self._read_config("claude"))
+
+    def test_rollback_keeps_what_the_agent_saved_after_the_merge(self) -> None:
+        for name in ("claude", "cursor"):
+            self._write_config(name, '{"model": "old"}')
+            self._declare(name, '{"model": "new"}')
+        real = cli_config.write_text_atomic
+        claude = self.clis["claude"].config_path
+
+        def fail_on_cursor(path, text, **kwargs):
+            if path == self.clis["cursor"].config_path:
+                claude.write_text('{"model": "new", "theirs": 1}', encoding="utf-8")
+                raise OSError("disk full")
+            real(path, text, **kwargs)
+
+        with patch.object(cli_config, "write_text_atomic", side_effect=fail_on_cursor):
+            self.assertFalse(apply(self.paths).applied)
+        self.assertEqual(1, self._read_config("claude")["theirs"])
+        self.assertEqual("old", self._read_config("cursor")["model"])
 
     def test_credential_shaped_values_are_refused(self) -> None:
         """The desired-state files are committed, so a literal here would be a

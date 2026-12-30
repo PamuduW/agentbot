@@ -11,7 +11,7 @@ from typing import Any
 import tomlkit
 
 from . import memory, memory_client_hooks, memory_projects
-from .atomic_io import write_text_atomic
+from .atomic_io import ChangedOnDiskError, write_text_atomic
 from .mcp_render import parse_mcp_config
 from .paths import AgentbotPaths
 
@@ -199,7 +199,12 @@ def apply_prepared(plan: SessionConfigPlan) -> None:
         if _read(plan.path, plan.checkout) != plan.before:
             raise memory.MemoryVaultError("memory configuration changed during preparation")
         _read(plan.path.with_name(plan.path.name + ".agentbot-backup"), plan.checkout)
-        write_text_atomic(plan.path, plan.after, backup=True)
+        try:
+            write_text_atomic(plan.path, plan.after, backup=True, replacing=plan.before)
+        except ChangedOnDiskError:
+            raise memory.MemoryVaultError(
+                "memory configuration changed during preparation"
+            ) from None
 
 
 def configure(

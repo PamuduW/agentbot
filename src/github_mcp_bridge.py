@@ -9,7 +9,6 @@ tools whose descriptors still match their pinned fingerprints.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import sys
 from collections.abc import Mapping
@@ -18,7 +17,7 @@ from mcp.types import CallToolResult, Tool
 
 from .mcp_catalog import load_mcp_catalog
 from .mcp_contract import McpFilterContract
-from .mcp_filter import FilteredMcpServer, SdkRemoteUpstream, run_stdio_filter
+from .mcp_filter import FilteredMcpServer, SdkRemoteUpstream, serve
 from .mcp_models import McpCatalogEntry
 from .paths import AgentbotPaths, default_paths
 
@@ -94,6 +93,6 @@ def main(*, paths: AgentbotPaths | None = None, environ: Mapping[str, str] | Non
     except ValueError as error:
         print(f"  agentbot github bridge: {error}", file=sys.stderr)
         return 1
-    upstream = SdkRemoteUpstream(contract, headers=headers)
-    asyncio.run(run_stdio_filter(GithubBridgeServer(contract, upstream)))
-    return 0
+    return serve(
+        contract, lambda: SdkRemoteUpstream(contract, headers=headers), GithubBridgeServer
+    )

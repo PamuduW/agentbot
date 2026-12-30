@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -71,6 +72,30 @@ class SlimBootstrapEngineTests(unittest.TestCase):
         codex_skills = paths.codex_home / "skills"
         self.assertTrue((codex_skills / "alpha-skill").is_symlink())
         self.assertTrue((codex_skills / "beta-skill").is_symlink())
+
+    def test_only_dead_links_into_a_missing_skill_store_are_replaced(self) -> None:
+        from src.render import _sync_codex_skills
+
+        with tempfile.TemporaryDirectory() as directory:
+            paths = agentbot_paths(Path(directory))
+            links = paths.codex_home / "skills"
+            links.mkdir(parents=True)
+            targets = {
+                "old": "/home/old/.agents/skills/old",
+                "mine": "/home/old/my-skills/mine",
+                "renamed": "/home/old/.agents/skills/other",
+            }
+            for name, target in targets.items():
+                skill = paths.agents_skills_home / name
+                skill.mkdir(parents=True)
+                (skill / "SKILL.md").write_text("x", encoding="utf-8")
+                (links / name).symlink_to(target)
+            _sync_codex_skills(paths)
+            self.assertEqual(
+                (paths.agents_skills_home / "old").resolve(), (links / "old").resolve()
+            )
+            for name in ("mine", "renamed"):
+                self.assertEqual(targets[name], os.readlink(links / name))
 
     def test_render_global_outputs_includes_boost_awareness_only_while_boost_md_exists(
         self,

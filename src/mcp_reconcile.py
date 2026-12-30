@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from .atomic_io import write_text_atomic
+from .atomic_io import ChangedOnDiskError, directory_lock, write_text_atomic
 from .mcp_models import (
     McpCatalog,
     McpCatalogEntry,
@@ -101,9 +101,18 @@ def apply_mcp_plan(
 ) -> str:
     if not plan.can_apply:
         raise ValueError("MCP plan has conflicts and cannot be applied")
+    _prepare_backup_home(context.paths)
+    # One run at a time: the ownership record covers every client's file.
+    with directory_lock(context.paths.mcp_backup_home):
+        return _apply_locked(context, plan, operation_id, now)
+
+
+def _apply_locked(
+    context: McpReconcileContext, plan: McpPlan, operation_id: str | None, now: str | None
+) -> str:
     current = _plan(context, plan.action, plan.selection, plan.targets)
     if current != plan:
-        raise ValueError("MCP configuration changed after planning")
+        raise ChangedOnDiskError("MCP configuration changed after planning")
     operation_id = operation_id or _new_operation_id()
     _validate_operation_id(operation_id)
     now = now or datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -111,22 +120,52 @@ def apply_mcp_plan(
     destinations = tuple(_destination(context.paths, client) for client in plan.targets)
     affected = (*destinations, context.paths.mcp_state_file)
     backup_dir, snapshots = _create_backup(context.paths, operation_id, affected)
+    written: dict[Path, str] = {}
     try:
         entries = _selected_entries(
             context.catalog, plan.selection, require_eligible=plan.action == "setup"
         )
         if plan.action == "setup":
-            _apply_setup(context, plan, entries, operation_id, now)
+            _apply_setup(context, plan, entries, operation_id, now, written)
         else:
-            _apply_off(context, plan)
+            _apply_off(context, plan, written)
         completed = tuple(_with_post_digest(snapshot) for snapshot in snapshots)
         _write_manifest(backup_dir, operation_id, completed)
         _fsync_directory(backup_dir)
         _inject(context, "directory-fsync")
-    except BaseException:
-        _restore_snapshots(backup_dir, snapshots)
+    except BaseException as error:
+        kept = _undo(context.paths, backup_dir, snapshots, written)
+        if kept and isinstance(error, Exception):
+            raise ValueError(
+                f"{error}; another program changed {', '.join(map(str, kept))} meanwhile, "
+                "so it was not put back"
+            ) from error
         raise
     return operation_id
+
+
+def _undo(
+    paths: AgentbotPaths,
+    backup_dir: Path,
+    snapshots: Sequence[_Snapshot],
+    written: dict[Path, str],
+) -> list[Path]:
+    """Put back what this run wrote; return the files another program saved since.
+
+    An agent saves its own file at any time. Restoring the older copy over that
+    would lose the agent's settings, not just this run's.
+    """
+    ours, kept = [], []
+    for snapshot in snapshots:
+        path = snapshot.path
+        present = path.is_file() and not path.is_symlink()
+        digest = _digest_path(path) if present else None
+        if path == paths.mcp_state_file or (path in written and digest == written[path]):
+            ours.append(snapshot)
+        elif path in written and digest != snapshot.original_digest:
+            kept.append(path)
+    _restore_snapshots(backup_dir, ours)
+    return kept
 
 
 def restore_mcp_operation(context: McpReconcileContext, operation_id: str) -> None:
@@ -171,7 +210,9 @@ def _plan(
             native = _native_from_document(client, document, entry.name)
             current_fingerprint = entry_fingerprint(native) if native is not None else None
             record = records.get((entry.id, client, entry.name))
-            item_state = _classify(destination, native is not None, current_fingerprint, record)
+            item_state = _classify(
+                action, destination, native is not None, current_fingerprint, record
+            )
             if item_state == "absent" and (entry.id, client) in state.excluded:
                 item_state = "excluded"
             items.append(
@@ -187,7 +228,13 @@ def _plan(
     return McpPlan(action=action, selection=selected, targets=clients, items=tuple(items))
 
 
+def from_another_home(record: McpManagedRecord, destination: Path) -> bool:
+    """Whether the record came along from a home folder that is not here."""
+    return record.destination != str(destination) and not Path(record.destination).exists()
+
+
 def _classify(
+    action: Literal["setup", "off"],
     destination: Path,
     present: bool,
     current_fingerprint: str | None,
@@ -195,6 +242,14 @@ def _classify(
 ) -> Literal["absent", "owned", "excluded", "unmanaged-conflict", "managed-drift"]:
     if record is None:
         return "unmanaged-conflict" if present else "absent"
+    if from_another_home(record, destination):
+        if not present:
+            return "absent"
+        if current_fingerprint != record.rendered_fingerprint:
+            return "managed-drift"
+        # Still the entry Agentbot wrote. Setup writes it again, because the
+        # command can differ on this machine.
+        return "absent" if action == "setup" else "owned"
     if record.destination != str(destination):
         return "managed-drift"
     if not present:
@@ -210,13 +265,15 @@ def _apply_setup(
     entries: tuple[McpCatalogEntry, ...],
     operation_id: str,
     now: str,
+    written: dict[Path, str],
 ) -> None:
     rendered_fingerprints: dict[tuple[str, str], str] = {}
     for client in plan.targets:
         destination = _destination(context.paths, client)
-        rendered = render_mcp_config(client, _read_config(destination), entries)
+        before = _read_config(destination)
+        rendered = render_mcp_config(client, before, entries)
         _inject(context, f"write:{client}")
-        write_text_atomic(destination, rendered)
+        _write_config(destination, rendered, before, written)
         document = parse_mcp_config(client, destination.read_text(encoding="utf-8"))
         _inject(context, f"post-parse:{client}")
         for entry in entries:
@@ -249,17 +306,29 @@ def _apply_setup(
     context.state_store.replace(replace(state, managed=(*retained, *added), excluded=excluded))
 
 
-def _apply_off(context: McpReconcileContext, plan: McpPlan) -> None:
+def _write_config(path: Path, text: str, before: str, written: dict[Path, str]) -> None:
+    # Noted first: the replacement can succeed and the directory sync after it fail.
+    written[path] = _digest_bytes(text.encode("utf-8"))
+    try:
+        write_text_atomic(path, text, replacing=before)
+    except ChangedOnDiskError:
+        del written[path]
+        raise
+
+
+def _apply_off(
+    context: McpReconcileContext, plan: McpPlan, written: dict[Path, str]
+) -> None:
     entries = _selected_entries(context.catalog, plan.selection, require_eligible=False)
     for client in plan.targets:
         if not any(item.client == client and item.state == "owned" for item in plan.items):
             continue
         destination = _destination(context.paths, client)
-        rendered = _read_config(destination)
+        before = rendered = _read_config(destination)
         for entry in entries:
             rendered = remove_owned_entry(client, rendered, entry.name)
         _inject(context, f"write:{client}")
-        write_text_atomic(destination, rendered)
+        _write_config(destination, rendered, before, written)
         document = parse_mcp_config(client, destination.read_text(encoding="utf-8"))
         _inject(context, f"post-parse:{client}")
         for entry in entries:
@@ -343,13 +412,17 @@ def _native_from_document(client: str, document: Any, name: str) -> object | Non
     return None if servers is None else servers.get(name)
 
 
-def _create_backup(
-    paths: AgentbotPaths, operation_id: str, affected: Sequence[Path]
-) -> tuple[Path, tuple[_Snapshot, ...]]:
+def _prepare_backup_home(paths: AgentbotPaths) -> None:
     paths.config_home.mkdir(parents=True, exist_ok=True)
     os.chmod(paths.config_home, 0o700)
     paths.mcp_backup_home.mkdir(parents=True, exist_ok=True)
     os.chmod(paths.mcp_backup_home, 0o700)
+
+
+def _create_backup(
+    paths: AgentbotPaths, operation_id: str, affected: Sequence[Path]
+) -> tuple[Path, tuple[_Snapshot, ...]]:
+    _prepare_backup_home(paths)
     backup_dir = paths.mcp_backup_home / operation_id
     if backup_dir.exists() or backup_dir.is_symlink():
         raise ValueError(f"MCP backup operation already exists: {operation_id}")

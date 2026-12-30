@@ -142,7 +142,7 @@ class McpReconcileTests(unittest.TestCase):
 
     def test_missing_owned_entry_at_a_changed_destination_still_blocks_setup(self) -> None:
         apply_mcp_plan(self.context, plan_mcp(self.context, ("github",), ("claude",)))
-        self.destinations()["claude"].unlink()
+        self.destinations()["claude"].rename(self.root / "old-config.json")
         state = self.context.state_store.load()
         record = replace(state.managed[0], destination=str(self.root / "old-config.json"))
         self.context.state_store.replace(replace(state, managed=(record,)))
@@ -300,6 +300,62 @@ class McpReconcileTests(unittest.TestCase):
         document = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual({"manual": {"command": "x"}}, document["mcpServers"])
         self.assertEqual((), self.context.state_store.load().managed)
+
+
+    def move_home(self) -> None:
+        """What a copied ~/.config/agentbot looks like: every record names the old home."""
+        state = self.context.state_store.load()
+        self.context.state_store.replace(
+            replace(
+                state,
+                managed=tuple(
+                    replace(record, destination="/home/old" + record.destination)
+                    for record in state.managed
+                ),
+            )
+        )
+
+    def test_an_entry_from_another_home_is_registered_again(self) -> None:
+        apply_mcp_plan(self.context, plan_mcp(self.context, ("github",), ("claude", "codex")))
+        self.move_home()
+        self.destinations()["codex"].unlink()
+        plan = plan_mcp(self.context, ("github",), ("claude", "codex"))
+        self.assertEqual({"absent"}, {item.state for item in plan.items})
+        apply_mcp_plan(self.context, plan)
+        again = plan_mcp(self.context, ("github",), ("claude", "codex"))
+        self.assertEqual({"owned"}, {item.state for item in again.items})
+
+    def test_an_entry_from_another_home_can_be_removed(self) -> None:
+        apply_mcp_plan(self.context, plan_mcp(self.context, ("github",), ("claude",)))
+        self.move_home()
+        apply_mcp_plan(self.context, plan_mcp_off(self.context, ("github",), ("claude",)))
+        text = self.destinations()["claude"].read_text(encoding="utf-8")
+        self.assertNotIn("agentbot_github", text)
+
+    def test_a_changed_entry_from_another_home_is_not_overwritten(self) -> None:
+        apply_mcp_plan(self.context, plan_mcp(self.context, ("github",), ("claude",)))
+        self.move_home()
+        path = self.destinations()["claude"]
+        path.write_text(path.read_text().replace("example.test/github", "mine.test"))
+        plan = plan_mcp(self.context, ("github",), ("claude",))
+        self.assertEqual("managed-drift", plan.items[0].state)
+
+    def test_a_failed_run_keeps_what_an_agent_saved_meanwhile(self) -> None:
+        originals = self.write_manual_configs()
+        cursor = self.destinations()["cursor"]
+
+        def fault(stage: str) -> None:
+            if stage == "state-write":
+                cursor.write_text('{"theirs": 1}', encoding="utf-8")
+                raise OSError("disk full")
+
+        context = replace(self.context, fault=fault)
+        with self.assertRaisesRegex(ValueError, "disk full; another program changed .*mcp.json"):
+            apply_mcp_plan(context, plan_mcp(context, ("github",), ("claude", "cursor")))
+        self.assertEqual('{"theirs": 1}', cursor.read_text(encoding="utf-8"))
+        claude = self.destinations()["claude"]
+        self.assertEqual(originals[claude][0], claude.read_bytes())
+        self.assertFalse(self.paths.mcp_state_file.exists())
 
 
 if __name__ == "__main__":

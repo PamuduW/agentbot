@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from src.atomic_io import write_text_atomic
+from src import atomic_io
+from src.atomic_io import ChangedOnDiskError, directory_lock, write_text_atomic
 
 
 class AtomicIoTests(unittest.TestCase):
@@ -150,3 +151,27 @@ class AtomicIoTests(unittest.TestCase):
         self.assertEqual(self.updated, self.path.read_text(encoding="utf-8"))
         self.assertFalse(self.path.with_name(f"{self.path.name}.agentbot-backup").exists())
         self.assertEqual(0o644, stat.S_IMODE(self.path.stat().st_mode))
+
+
+    def test_a_file_changed_since_it_was_read_is_kept(self) -> None:
+        path = self.root / "settings.json"
+        path.write_text("theirs", encoding="utf-8")
+        with self.assertRaises(ChangedOnDiskError):
+            write_text_atomic(path, "ours", backup=True, replacing="old")
+        self.assertEqual("theirs", path.read_text(encoding="utf-8"))
+        self.assertEqual([path], list(self.root.iterdir()))
+        write_text_atomic(path, "ours", replacing="theirs")
+        self.assertEqual("ours", path.read_text(encoding="utf-8"))
+
+    def test_a_file_that_appeared_since_it_was_missing_is_kept(self) -> None:
+        path = self.root / "settings.json"
+        path.write_text("theirs", encoding="utf-8")
+        with self.assertRaises(ChangedOnDiskError):
+            write_text_atomic(path, "ours", replacing="")
+
+    def test_a_held_lock_ends_in_a_clear_error_not_a_hang(self) -> None:
+        with directory_lock(self.root), mock.patch.object(atomic_io, "LOCK_TIMEOUT_SECONDS", 0.1):
+            with self.assertRaisesRegex(ValueError, "another Agentbot run"), directory_lock(self.root):
+                self.fail("two holders")
+        with directory_lock(self.root):
+            pass

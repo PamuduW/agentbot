@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from src.mcp_render import entry_fingerprint
 from src.mcp_service import McpService
 from src.paths import AgentbotPaths
 from src.ui.reports import print_mcp_catalog, print_mcp_status
-from tests.support import run_cli_main
+from tests.support import another_program_saves, run_cli_main
 
 
 def _eligible_selection(service: McpService) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -368,10 +369,28 @@ class McpServiceTests(unittest.TestCase):
         self.assertEqual("warning", item.severity)
         self.assertIn("DOCS_TOKEN", item.detail)
 
+    def test_what_the_agent_saves_during_setup_survives(self) -> None:
+        self.write_catalog()
+        path = self.paths.claude_home.parent / ".claude.json"
+        path.write_text("{}", encoding="utf-8")
+        with another_program_saves(path, '{"theirs": 1}'):
+            self.service.setup(["docs"], ["claude"], confirmed=True)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(1, document["theirs"])
+        self.assertIn("agentbot_docs", document["mcpServers"])
+
+    def test_status_names_a_registration_from_another_home(self) -> None:
+        self.write_catalog()
+        self.service.setup(["docs"], ["claude"], confirmed=True)
+        state = self.service.state_store.load()
+        record = replace(state.managed[0], destination="/home/old/.claude.json")
+        self.service.state_store.replace(replace(state, managed=(record,)))
+        (item,) = [item for item in self.service.status().items if item.client == "claude"]
+        self.assertIn("another home folder; run 'agentbot install'", item.detail)
+
 
 if __name__ == "__main__":
     unittest.main()
-
 
 class McpInstallComponentTests(unittest.TestCase):
     """MCP as an install component, driven by the catalog the way skills are

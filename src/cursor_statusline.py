@@ -25,7 +25,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from .atomic_io import write_text_atomic
+from .atomic_io import current_text, retry_if_changed, write_text_atomic
 from .models import DoctorIssue
 from .paths import AgentbotPaths
 
@@ -103,6 +103,27 @@ def _is_managed_command(command: str, paths: AgentbotPaths) -> bool:
     }
 
 
+def _is_from_another_home(command: str) -> bool:
+    """Whether it is the path Agentbot wrote in a home folder that is not here.
+
+    The command names the home in full, so a config copied from another machine
+    still points into that one.
+    """
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if len(words) != 1:
+        return False
+    script = Path(words[0])
+    return (
+        script.is_absolute()
+        and script.name == STATUSLINE_SCRIPT_NAME
+        and script.parent.name == ".cursor"
+        and not script.exists()
+    )
+
+
 def inspect_cursor_statusline(paths: AgentbotPaths) -> CursorStatuslineState:
     destination = statusline_destination(paths)
     config, error = _read_config(config_path(paths))
@@ -115,6 +136,8 @@ def inspect_cursor_statusline(paths: AgentbotPaths) -> CursorStatuslineState:
 
     command = str(block.get("command") or "")
     if command and not _is_managed_command(command, paths):
+        if _is_from_another_home(command):
+            return CursorStatuslineState("stale", f"points at another home folder: {command}")
         # Somebody else's statusline. Reporting it is useful; replacing it is
         # not ours to do.
         return CursorStatuslineState("unowned", f"points at {command}")
@@ -138,6 +161,7 @@ def inspect_cursor_statusline(paths: AgentbotPaths) -> CursorStatuslineState:
     return CursorStatuslineState("ready", str(destination))
 
 
+@retry_if_changed
 def install_cursor_statusline(paths: AgentbotPaths) -> CursorStatuslineState:
     """Install the managed script and point Cursor's config at it.
 
@@ -149,6 +173,7 @@ def install_cursor_statusline(paths: AgentbotPaths) -> CursorStatuslineState:
         return CursorStatuslineState("broken", f"missing managed source: {source}")
 
     config_file = config_path(paths)
+    before = current_text(config_file)
     config, error = _read_config(config_file)
     if error:
         return CursorStatuslineState("broken", error)
@@ -156,7 +181,8 @@ def install_cursor_statusline(paths: AgentbotPaths) -> CursorStatuslineState:
     block = config.get("statusLine")
     if isinstance(block, dict):
         command = str(block.get("command") or "")
-        if command and not _is_managed_command(command, paths):
+        managed = _is_managed_command(command, paths) or _is_from_another_home(command)
+        if command and not managed:
             return CursorStatuslineState("unowned", f"preserved: points at {command}")
 
     destination = statusline_destination(paths)
@@ -174,6 +200,7 @@ def install_cursor_statusline(paths: AgentbotPaths) -> CursorStatuslineState:
             config_file,
             json.dumps(config, indent=2) + "\n",
             backup=config_file.is_file(),
+            replacing=before,
         )
 
     return inspect_cursor_statusline(paths)

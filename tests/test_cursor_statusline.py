@@ -19,7 +19,7 @@ from src.cursor_statusline import (
     statusline_destination,
     statusline_source,
 )
-from tests.support import agentbot_paths
+from tests.support import agentbot_paths, another_program_saves
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -192,6 +192,29 @@ class CursorStatuslineTests(unittest.TestCase):
             "~/.claude/x.sh",
         )
         self.assertEqual(claude_script.read_text(encoding="utf-8"), "claude\n")
+
+    def test_a_command_from_another_home_is_replaced(self) -> None:
+        for command in ("/home/old/.cursor/statusline-command.sh", "'/home/old me/.cursor/statusline-command.sh'"):
+            with self.subTest(command=command):
+                self._write_config({"mine": 1, "statusLine": {"type": "command", "command": command}})
+                self.assertEqual("stale", inspect_cursor_statusline(self.paths).state)
+                self.assertEqual("ready", install_cursor_statusline(self.paths).state)
+
+    def test_an_existing_or_different_script_stays_the_users(self) -> None:
+        theirs = self.paths.root / ".cursor" / "statusline-command.sh"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text("#!/bin/sh\n", encoding="utf-8")
+        for command in (str(theirs), "/home/old/bin/statusline-command.sh", "/home/old/.cursor/mine.sh"):
+            with self.subTest(command=command):
+                self._write_config({"statusLine": {"type": "command", "command": command}})
+                self.assertEqual("unowned", install_cursor_statusline(self.paths).state)
+
+    def test_a_setting_cursor_saves_meanwhile_survives(self) -> None:
+        self._write_config({})
+        config = self.paths.cursor_home / "cli-config.json"
+        with another_program_saves(config, '{"theirs": 1}'):
+            self.assertEqual("ready", install_cursor_statusline(self.paths).state)
+        self.assertEqual(1, json.loads(config.read_text(encoding="utf-8"))["theirs"])
 
 
 class CursorStatuslineScriptTests(unittest.TestCase):

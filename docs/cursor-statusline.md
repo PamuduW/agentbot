@@ -72,7 +72,9 @@ left untouched.
 
 A `statusLine` already pointing somewhere else is reported as `unowned` and
 **never replaced**. Doctor reports it as a warning rather than an error: you
-chose it, and Agentbot's job is to say so, not to object.
+chose it, and Agentbot's job is to say so, not to object. The one exception is
+Agentbot's own command from a home folder that is not on this machine, as in a
+config copied from another one: that is `stale` and is written again.
 
 An unparseable `cli-config.json` is reported and never overwritten.
 
