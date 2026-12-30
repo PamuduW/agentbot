@@ -5,6 +5,7 @@ import os
 import stat
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -50,6 +51,18 @@ class McpStateTests(unittest.TestCase):
         self.assertEqual((earlier, later), self.store.load().managed)
         stored = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(["alpha", "zeta"], [item["catalog_id"] for item in stored["managed"]])
+
+    def test_a_record_from_another_machine_is_kept_as_written(self) -> None:
+        """macOS answers every `/home/...` path through a link, as this one does."""
+        (self.root / "data").mkdir()
+        (self.root / "home").symlink_to(self.root / "data")
+        there = replace(self.record(), destination=str(self.root / "home/old/.claude.json"))
+        self.store.replace(McpState(version=1, managed=(there,)))
+        self.assertEqual((there,), self.store.load().managed)
+        with self.assertRaisesRegex(ValueError, "absolute canonical path"):
+            replace(there, destination=str(self.root / "home" / ".claude.json"))
+        with self.assertRaisesRegex(ValueError, "absolute canonical path"):
+            replace(there, destination="/home/old/x/../.claude.json")
 
     def test_duplicate_record_key_fails_closed(self) -> None:
         record = self.record()

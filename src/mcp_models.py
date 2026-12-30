@@ -6,6 +6,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
 
+from .paths import recorded_path
+
 _CLIENTS = frozenset({"claude", "codex", "cursor", "antigravity"})
 _FINGERPRINT_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -104,7 +106,7 @@ class McpManagedRecord:
         if not isinstance(self.destination, str) or not self.destination:
             raise ValueError("managed MCP destination must be a non-empty string")
         destination = Path(self.destination).expanduser()
-        resolved = destination.resolve(strict=False)
+        resolved = recorded_path(destination)
         if not destination.is_absolute() or str(destination) != str(resolved):
             raise ValueError("managed MCP destination must be an absolute canonical path")
         if not isinstance(self.name, str) or not _NAME_PATTERN.fullmatch(self.name):

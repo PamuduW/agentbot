@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from .paths import recorded_path
+
 WORKSPACE_STATE_VERSION = 1
 WORKSPACE_TARGETS = frozenset({"agents", "claude", "cursor"})
 # Targets that used to be supported. A stored record naming one is migrated on
@@ -35,7 +37,7 @@ class WorkspaceRecord:
         if not isinstance(self.path, str) or not self.path:
             raise ValueError("workspace path must be a non-empty string")
         path = Path(self.path).expanduser()
-        resolved = path.resolve(strict=False)
+        resolved = recorded_path(path)
         if not path.is_absolute() or str(path) != str(resolved):
             raise ValueError("workspace path must be an absolute canonical path")
         if self.kind not in {"git", "directory"}:
@@ -144,12 +146,12 @@ class WorkspaceStore:
         return ordered
 
     def remove(self, path: Path) -> WorkspaceRecord | None:
-        canonical = str(Path(path).expanduser().resolve(strict=False))
         records = self.load()
-        removed = next((record for record in records if record.path == canonical), None)
+        names = {str(Path(path).expanduser().resolve(strict=False)), str(recorded_path(path))}
+        removed = next((record for record in records if record.path in names), None)
         if removed is None:
             return None
-        self.replace(record for record in records if record.path != canonical)
+        self.replace(record for record in records if record.path != removed.path)
         return removed
 
     def replace(self, records: Iterable[WorkspaceRecord]) -> None:
