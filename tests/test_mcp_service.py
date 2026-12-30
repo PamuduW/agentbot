@@ -483,7 +483,8 @@ class McpInstallComponentTests(unittest.TestCase):
         self.assertNotIn("azure_aks_read", {catalog_id for catalog_id, _ in again.admitted})
         self.assertIn("azure_aks_read", {record.catalog_id for record in self.service.state_store.load().managed})
 
-    def test_installed_antigravity_gets_every_entry_it_can_reach(self) -> None:
+    @patch("src.mcp_service.on_mac", return_value=False)
+    def test_installed_antigravity_gets_every_entry_it_can_reach(self, _on_mac) -> None:
         agy = self.root / ".local" / "bin" / "agy"
         agy.parent.mkdir(parents=True)
         agy.write_text("#!/bin/sh\n", encoding="utf-8")

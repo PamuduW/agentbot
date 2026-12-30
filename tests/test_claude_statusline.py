@@ -1,9 +1,11 @@
+import fcntl
 import json
 import os
 import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -252,7 +254,10 @@ class ClaudeStatuslineTests(unittest.TestCase):
 
         def fail_settings_fsync(fd: int) -> None:
             try:
-                name = os.readlink(f"/proc/self/fd/{fd}")
+                if sys.platform == "darwin":
+                    name = os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+                else:
+                    name = os.readlink(f"/proc/self/fd/{fd}")
             except OSError:
                 name = ""
             if "settings.json" in Path(name).name:
