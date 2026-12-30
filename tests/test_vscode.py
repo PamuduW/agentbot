@@ -10,8 +10,10 @@ import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from src import vscode as vscode_module
+from src.command_runner import CommandResult, CommandRunner
 from src.vscode import (
     VSCodeManifestError,
     apply_settings,
@@ -358,10 +360,93 @@ class SettingsMergeTests(unittest.TestCase):
         self.assertIn("// hi", after_first)
 
 
+class MacHostTests(unittest.TestCase):
+    INSIDE = "Visual Studio Code.app/Contents/Resources/app/bin/code"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / "home"
+        self.applications = self.root / "Applications"
+        for patcher in (
+            mock.patch.object(vscode_module, "on_mac", return_value=True),
+            mock.patch.object(vscode_module, "windows_host", side_effect=AssertionError("probed Windows")),
+            mock.patch.object(vscode_module, "wsl_host", side_effect=AssertionError("probed WSL")),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _app(self, folder: Path) -> Path:
+        cli = folder / self.INSIDE
+        cli.parent.mkdir(parents=True)
+        cli.write_text("#!/bin/sh\n", encoding="utf-8")
+        return cli
+
+    def test_the_only_host_is_the_mac(self) -> None:
+        self.assertEqual(["mac"], list(vscode_module.resolve_hosts(self.home)))
+
+    def test_the_cli_comes_from_the_app_and_a_personal_copy_wins(self) -> None:
+        self.assertIsNone(vscode_module.mac_host(self.home, self.applications).cli)
+        shared = self._app(self.applications)
+        self.assertEqual(shared, vscode_module.mac_host(self.home, self.applications).cli)
+        personal = self._app(self.home / "Applications")
+        self.assertEqual(personal, vscode_module.mac_host(self.home, self.applications).cli)
+
+    def test_a_mac_without_the_editor_is_skipped_and_nothing_is_written(self) -> None:
+        from src.platform_surfaces import surface_outcome
+        from tests.support import agentbot_paths
+
+        manifest_path(self.root).write_text("version: 1\nextensions:\n  mac:\n  - some.thing\n")
+        paths = agentbot_paths(self.root)
+        for apply in (False, True):
+            with mock.patch.object(Path, "home", return_value=self.home):
+                outcome = surface_outcome("vscode", "VS Code", paths, mock.Mock(), apply=apply)
+            self.assertEqual(("VS Code is not on this machine", "skipped"), (outcome.detail, outcome.result))
+        self.assertFalse(self.home.exists())
+
+    def test_apply_keeps_personal_settings_and_a_second_run_changes_nothing(self) -> None:
+        cli = self._app(self.home / "Applications")
+        extensions = self.home / ".vscode/extensions"
+        extensions.mkdir(parents=True)
+        settings = self.home / "Library/Application Support/Code/User/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{\n  // mine\n  "mine": 1\n}\n', encoding="utf-8")
+        manifest_path(self.root).write_text("version: 1\nextensions:\n  mac:\n  - some.thing\n")
+        source = settings_source(self.root, "universal")
+        source.parent.mkdir(parents=True)
+        source.write_text('{"shared": 1}', encoding="utf-8")
+        settings_source(self.root, "windows").write_text('{"windows.only": 1}', encoding="utf-8")
+        calls = []
+
+        class Runner(CommandRunner):
+            def run(self, argv, **_kwargs):
+                calls.append(list(argv))
+                (extensions / "some.thing-1.0.0").mkdir()
+                return CommandResult(0)
+
+        self.assertEqual((), vscode_module.apply(self.home, self.root, Runner()).failures)
+        text = settings.read_text(encoding="utf-8")
+        self.assertIn("// mine", text)
+        self.assertEqual({"mine": 1, "shared": 1}, read_settings(settings)[0])
+        self.assertEqual(
+            [[str(cli), "--extensions-dir", str(extensions), "--install-extension", "some.thing", "--force"]],
+            calls,
+        )
+        self.assertFalse(vscode_module.apply(self.home, self.root, Runner()).has_work)
+        self.assertEqual(text, settings.read_text(encoding="utf-8"))
+        self.assertEqual(1, len(calls))
+
+    def test_the_shipped_list_has_nothing_that_needs_wsl(self) -> None:
+        shipped = load_manifest(manifest_path(Path(__file__).resolve().parents[1])).extensions_for("mac")
+        self.assertTrue(shipped)
+        self.assertNotIn("ms-vscode-remote.remote-wsl", shipped)
+        # The pack installs the WSL extension with the others.
+        self.assertNotIn("ms-vscode-remote.vscode-remote-extensionpack", shipped)
+
+
 class DoctorTests(unittest.TestCase):
     def test_extension_failures_are_not_reported_as_a_host_count(self) -> None:
-        from unittest import mock
-
         from src.platform_surfaces import surface_outcome
         from tests.support import agentbot_paths
 

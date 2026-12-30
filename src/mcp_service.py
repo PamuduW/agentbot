@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from .host import on_mac
 from .mcp_catalog import load_mcp_catalog
 from .mcp_models import (
     McpCatalog,
@@ -52,7 +54,23 @@ class McpService:
         self.state_store = McpStateStore(paths.mcp_state_file)
 
     def catalog(self) -> McpCatalog:
-        return load_mcp_catalog(self.paths.mcp_catalog_file)
+        catalog = load_mcp_catalog(self.paths.mcp_catalog_file)
+        return self._with_launcher_path(catalog) if on_mac() else catalog
+
+    def _with_launcher_path(self, catalog: McpCatalog) -> McpCatalog:
+        """Name Agentbot's launcher in full: a Mac app does not have it on PATH."""
+        launcher = str(self.paths.agents_home.parent / "bin" / "agentbot")
+        entries = []
+        for entry in catalog.entries:
+            entrypoint = entry.entrypoint
+            if entrypoint and entrypoint[0] == "agentbot":
+                entrypoint = (launcher, *entrypoint[1:])
+            clients = tuple(
+                replace(contract, command=launcher) if contract.command == "agentbot" else contract
+                for contract in entry.clients
+            )
+            entries.append(replace(entry, entrypoint=entrypoint, clients=clients))
+        return replace(catalog, entries=tuple(entries))
 
     def status(self, *, live: bool = False, config_only: bool = False) -> McpStatusReport:
         if live:

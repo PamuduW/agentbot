@@ -20,6 +20,7 @@ import yaml
 
 from .atomic_io import write_text_atomic
 from .command_runner import CommandRunner
+from .host import on_mac
 
 SUPPORTED_VERSION = 1
 INSTALL_TIMEOUT_SECONDS = 300.0
@@ -27,6 +28,7 @@ INSTALL_BATCH_SIZE = 8
 SETTINGS_DIRECTORY = "vscode"
 
 WINDOWS_MOUNT_ROOT = Path("/mnt/c")
+MAC_APPLICATIONS = Path("/Applications")
 
 # "publisher.name-1.2.3" and "publisher.name-1.2.3-linux-x64" both identify
 # "publisher.name". The version is the first hyphen-separated field that starts
@@ -126,6 +128,23 @@ def windows_host(mount_root: Path = WINDOWS_MOUNT_ROOT) -> VSCodeHost:
         extensions_dir=profile / ".vscode" / "extensions",
         cli=_windows_cli(mount_root, profile),
         detail=str(profile),
+    )
+
+
+def mac_host(home: Path, applications: Path = MAC_APPLICATIONS) -> VSCodeHost:
+    """The editor on a Mac, where one host has the settings and the extensions.
+
+    Its CLI is taken from the app itself: `code` on PATH may be missing, or may
+    be another editor's.
+    """
+    inside = Path("Visual Studio Code.app/Contents/Resources/app/bin/code")
+    candidates = (home / "Applications" / inside, applications / inside)
+    return VSCodeHost(
+        name="mac",
+        settings_path=home / "Library/Application Support/Code/User/settings.json",
+        extensions_dir=home / ".vscode" / "extensions",
+        cli=next((path for path in candidates if path.is_file()), None),
+        detail=str(home / ".vscode"),
     )
 
 
@@ -597,7 +616,7 @@ def _install_extension_batches(
     results: dict[str, str] = {}
     for start in range(0, len(identifiers), INSTALL_BATCH_SIZE):
         batch = identifiers[start : start + INSTALL_BATCH_SIZE]
-        label = "Windows" if host.name == "windows" else "WSL"
+        label = {"windows": "Windows", "mac": "Mac"}.get(host.name, "WSL")
         log_line("INFO", f"Requested {label} extensions: " + ", ".join(batch))
         log_line(
             "STEP",
@@ -693,6 +712,8 @@ class VSCodeReport:
 
 
 def resolve_hosts(home: Path, mount_root: Path = WINDOWS_MOUNT_ROOT) -> dict[str, VSCodeHost]:
+    if on_mac():
+        return {"mac": mac_host(home)}
     return {"wsl": wsl_host(home), "windows": windows_host(mount_root)}
 
 
@@ -755,7 +776,7 @@ def _anything_declared(root: Path) -> bool:
     if manifest_path(root).is_file():
         return True
     return any(
-        settings_source(root, scope).is_file() for scope in (UNIVERSAL_SCOPE, "windows", "wsl")
+        settings_source(root, scope).is_file() for scope in (UNIVERSAL_SCOPE, "windows", "wsl", "mac")
     )
 
 

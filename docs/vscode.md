@@ -9,7 +9,7 @@ agentbot vscode seed     # record the installed extensions into vscode.yaml
 agentbot vscode apply    # install missing extensions, merge owned settings
 ```
 
-Apply installs Windows and WSL extensions in groups of up to eight, using repeated
+Apply installs extensions in groups of up to eight, using repeated
 `--install-extension` flags in one CLI invocation to share startup work. It
 prints the requested names, then shows a short progress message with the host
 and group position. It checks the host's extensions directory to report
@@ -29,6 +29,14 @@ This surface reached the operator only through a Platform submenu until that
 submenu was folded into install and status: a separate menu for three read-and-
 apply surfaces made "is this machine set up?" a question with two answers in two
 places.
+
+## A Mac has one host
+
+There Agentbot manages only the editor on the Mac, under `extensions.mac` and
+`vscode/settings.mac.json`. It reads extensions from `~/.vscode/extensions` and
+settings from `~/Library/Application Support/Code/User/settings.json`, and runs
+the CLI inside `Visual Studio Code.app` in `~/Applications` or `/Applications`,
+not `code` from `PATH`. The rest of this page describes WSL.
 
 ## Two hosts, not one editor
 
@@ -99,6 +107,7 @@ itself, so a block can be pasted straight across:
 vscode/settings.universal.json   # applied to both hosts
 vscode/settings.wsl.json         # overrides, WSL only
 vscode/settings.windows.json     # overrides, Windows only
+vscode/settings.mac.json         # overrides, Mac only
 ```
 
 ```jsonc

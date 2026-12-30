@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .atomic_io import write_text_atomic
+from .host import on_mac
 from .models import DoctorIssue
 from .paths import AgentbotPaths
 
@@ -35,6 +36,7 @@ _STATUSLINE_SHELL_WRAPPERS = {
     "/bin/sh",
     "/usr/bin/bash",
     "/usr/bin/sh",
+    "/opt/homebrew/bin/bash",
 }
 
 
@@ -186,7 +188,7 @@ def doctor_claude_statusline(
                 scope="claude-statusline",
                 message=(
                     "jq is not installed; Claude statusline-command.sh requires jq "
-                    "(install with: sudo apt-get install -y jq)"
+                    f"(install with: {'brew install jq' if on_mac() else 'sudo apt-get install -y jq'})"
                 ),
             )
         )

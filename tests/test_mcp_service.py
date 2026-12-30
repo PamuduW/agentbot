@@ -82,6 +82,37 @@ class McpServiceTests(unittest.TestCase):
         self.assertFalse(report.live)
         self.assertEqual(before, tuple(self.paths.root.parent.rglob("*")))
 
+    def test_a_mac_registers_the_launcher_by_its_full_path(self) -> None:
+        shipped = Path(__file__).resolve().parents[1] / "mcp/catalog.json"
+        self.paths.mcp_catalog_file.write_text(shipped.read_text(encoding="utf-8"), encoding="utf-8")
+        (self.paths.antigravity_home / "antigravity-cli").mkdir(parents=True)
+        launcher = str(self.paths.root.parent / "bin/agentbot")
+        personal = {"mcpServers": {"mine": {"command": "agentbot"}}}
+        claude = self.paths.claude_home.parent / ".claude.json"
+        claude.write_text(json.dumps(personal), encoding="utf-8")
+
+        for mac in (False, True):
+            with self.subTest(mac=mac), patch("src.mcp_service.on_mac", return_value=mac):
+                first = self.service.install_eligible()
+                self.assertTrue(first.applied)
+                self.assertFalse(McpService(self.paths).install_eligible().applied)
+                self.assertEqual({"configured", "not-selected"}, {
+                    item.status for item in self.service.status(config_only=True).items
+                } | {"not-selected"})
+                texts = [path.read_text(encoding="utf-8") for path in (
+                    claude, self.paths.codex_home / "config.toml", self.paths.cursor_home / "mcp.json",
+                    self.paths.antigravity_config / "mcp_config.json",
+                )]
+                for text in texts:
+                    self.assertEqual(mac, json.dumps(launcher) in text)
+                servers = json.loads(texts[0])["mcpServers"]
+                self.assertEqual(personal["mcpServers"]["mine"], servers.pop("mine"))
+                commands = {server["command"] for server in servers.values() if "command" in server}
+                self.assertEqual({launcher if mac else "agentbot"}, commands)
+                self.service.off(*_eligible_selection(self.service), confirmed=True)
+                self.assertEqual(personal, json.loads(claude.read_text(encoding="utf-8")))
+                self.paths.mcp_state_file.unlink()
+
     def test_all_excluded_is_not_an_empty_catalog(self) -> None:
         from src.ui.reports import _mcp_row, _mcp_status_detail
 
