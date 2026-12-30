@@ -783,6 +783,18 @@ class CodexIsolationTests(SetupReviewTestCase):
             except ProcessLookupError:
                 pass
 
+    def test_preflight_reports_its_own_error_when_the_child_has_already_ended(self) -> None:
+        from src import setup_review_codex
+        self.install("codex").write_text("#!/bin/sh\nexit 1\n")
+        isolated = setup_review_codex.IsolatedReview(self.tmp, dict(os.environ), {})
+        # What a Mac answers then; Linux answers nothing.
+        refused = PermissionError(1, "Operation not permitted")
+        with (
+            mock.patch("os.killpg", side_effect=refused),
+            self.assertRaises(setup_review_codex.IsolationError),
+        ):
+            setup_review_codex._preflight(self.resolve_codex(), isolated)
+
     def test_preflight_missing_or_changed_effective_config_is_refused(self) -> None:
         self.install("codex")
         for response in (

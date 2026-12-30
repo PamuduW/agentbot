@@ -99,7 +99,8 @@ def _run(
                 for sig in (signal.SIGTERM, signal.SIGKILL):
                     try:
                         os.killpg(child.pid, sig)
-                    except ProcessLookupError:
+                    # A Mac says "not permitted" when the group has already ended.
+                    except (ProcessLookupError, PermissionError):
                         pass
                 child.wait()
                 if child.stdout is not None:
