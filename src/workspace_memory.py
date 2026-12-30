@@ -18,9 +18,15 @@ from .workspace_render import RenderAction
 from .workspace_state import WorkspaceRecord, WorkspaceStore
 
 
+def _on_path(name: str) -> bool:
+    found = shutil.which(name)
+    # A Mac app can put a launcher for itself on PATH under the CLI's name.
+    return found is not None and ".app/Contents/" not in str(Path(found).resolve())
+
+
 def discover_clients() -> tuple[str, ...]:
     return tuple(client for client, adapter in memory_session_config.CLIENT_ADAPTERS.items()
-                 if any(shutil.which(name) for name in adapter.executables))
+                 if any(_on_path(name) for name in adapter.executables))
 
 
 def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:

@@ -24,6 +24,9 @@ src/lifecycle.py  src/mcp_service.py
   first thing `install` does; `AGENTBOT_INSTALL_GATE_ONLY=1` stops it right
   after, which is how the component selector asks about the repository before
   anything is selected rather than after.
+- `scripts/lib/program_path.sh` adds `~/bin`, `~/.local/bin` and the default
+  Node.js to the end of `PATH`, so Agentbot finds the same programs when an app
+  starts it as it does from a terminal.
 - `bin/agentbot` resolves `AGENTBOT_HOME` and provides the installed launcher.
 - `src/commands.py` is the command metadata authority used by help and the TUI.
 - `src/cli.py` parses commands, composes services, and owns exit policy.

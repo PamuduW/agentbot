@@ -182,6 +182,21 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':30,'cached_inp
         self.assertNotIn("BOOST_ENGINE_TEST_SECRET", native[0]["env_keys"])
         self.assertEqual(before, self.database.read_bytes())
 
+    def test_works_where_the_temporary_folder_is_a_link_and_paths_have_spaces(self):
+        folder = self.home / "a real folder"
+        folder.mkdir()
+        (self.home / "linked").symlink_to(folder)
+        # A wrapper, not a link: a linked interpreter would lose its own files.
+        python = folder / "python"
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        python.chmod(0o700)
+        with (
+            mock.patch.object(tempfile, "tempdir", str(self.home / "linked")),
+            mock.patch.object(sys, "executable", str(python)),
+        ):
+            result = self.engine().analyze(self.summary, confirmed=True)
+        self.assertIn("Proposed lessons", result.proposal)
+
     def test_failure_retry_oversized_prompt_changed_features_and_secret_output_fail_closed(self):
         for mode in (
             "failure",

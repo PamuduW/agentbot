@@ -38,3 +38,39 @@ for entry in "$tmp/bin/agentbot" "$ROOT/install.sh"; do
 	fi
 	printf 'ok - %s starts on a prepared Mac\n' "${entry##*/}"
 done
+
+# An app starts its agents with only the system's folders on PATH. Each entry
+# point must still find what Dotfiles installed, spaces in the path included.
+home="$tmp/a home"
+mkdir -p -- "$home/bin" "$home/.local/bin" "$home/.nvm/alias" "$home/.nvm/versions/node/v26.1.0/bin" "$tmp/chosen"
+printf 'v26.1.0\n' >"$home/.nvm/alias/default"
+for program in "$home/.local/bin/graphify" "$home/.nvm/versions/node/v26.1.0/bin/npx" "$tmp/chosen/npx"; do
+	printf '#!/bin/sh\nexit 0\n' >"$program"
+	chmod +x -- "$program"
+done
+printf '#!/bin/sh\necho "$PATH"\n' >"$tmp/show-path"
+chmod +x -- "$tmp/show-path"
+path_seen() {
+	env -u AGENTBOT_HOME -u DOTFILES_SHARED_LIB PATH="$1" HOME="$home" AGENTBOT_PYTHON="$tmp/show-path" \
+		DOTFILES_SHARED_DIR="$DOTFILES_SHARED_ROOT" NO_COLOR=1 "$2" status 2>&1 | tail -1
+}
+added="$home/bin:$home/.local/bin"
+node="$home/.nvm/versions/node/v26.1.0/bin"
+# Folders that have no npx of their own, whatever this machine installs.
+mkdir -p -- "$tmp/system"
+for tool in bash cat dirname env readlink uname; do ln -s -- "$(type -P "$tool")" "$tmp/system/$tool"; done
+for entry in "$ROOT/bin/agentbot" "$ROOT/install.sh"; do
+	name="${entry##*/}"
+	while IFS='|' read -r label given expected; do
+		actual="$(path_seen "$given" "$entry")"
+		if [[ "$actual" != "$expected" ]]; then
+			printf 'not ok - %s %s: %s\n' "$name" "$label" "$actual" >&2
+			exit 1
+		fi
+		printf 'ok - %s %s\n' "$name" "$label"
+	done <<CASES
+finds installed programs when an app starts it|$tmp/system|$tmp/system:$added:$node
+keeps the Node.js the caller chose|$tmp/chosen:$tmp/system|$tmp/chosen:$tmp/system:$added
+adds nothing twice|$tmp/system:$added:$node|$tmp/system:$added:$node
+CASES
+done

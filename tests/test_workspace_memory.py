@@ -47,6 +47,16 @@ class WorkspaceMemoryTests(WritesTestCase):
             (binaries / "cursor-agent").chmod(0o755)
             self.assertEqual(("claude", "cursor"), workspace_memory.discover_clients())
 
+    def test_discovery_ignores_a_mac_app_that_uses_the_cli_name(self):
+        binaries, inside = self.tmp / "binaries", self.tmp / "Antigravity.app/Contents/Resources"
+        for folder in (binaries, inside):
+            folder.mkdir(parents=True)
+        (inside / "agy").write_text("#!/bin/sh\nexit 0\n")
+        (inside / "agy").chmod(0o755)
+        (binaries / "agy").symlink_to(inside / "agy")
+        with patch.dict(os.environ, {"PATH": str(binaries)}):
+            self.assertEqual((), workspace_memory.discover_clients())
+
     def test_preview_then_apply_enrolls_and_locally_excludes_machine_files(self):
         plan = self.prepare()
         self.assertFalse((self.code / ".cursor").exists())
