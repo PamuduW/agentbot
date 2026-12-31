@@ -184,12 +184,12 @@ test_canary_and_proc_safety() (
 		}
 		sleep 0.01
 	done
-	[[ -n "$pid" && -r "/proc/$pid/cmdline" ]] || {
+	# What another user's `ps` shows of the running child, on Linux and a Mac.
+	cmdline="$(ps -ww -o args= -p "${pid:-0}")" && [[ "$cmdline" == *src.cli* ]] || {
 		touch "$TEST_CHILD_RELEASE_FILE"
 		wait "$job"
 		return 1
 	}
-	cmdline="$(tr '\0' ' ' <"/proc/$pid/cmdline")"
 	touch "$TEST_CHILD_RELEASE_FILE"
 	wait "$job" || return 1
 	[[ "$cmdline" != *"$canary"* && "$cmdline" != *'GITHUB_TOKEN='* ]] || return 1

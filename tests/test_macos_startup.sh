@@ -38,6 +38,13 @@ for entry in "$tmp/bin/agentbot" "$ROOT/install.sh"; do
 	fi
 	printf 'ok - %s starts on a prepared Mac\n' "${entry##*/}"
 done
+rm -f -- "$tmp/brew/bin/flock"
+# Source-only, so that a gate which missed the session stops there too.
+if output="$(on_mac env AGENTBOT_TEST_RUNNER_SOURCE_ONLY=1 bash "$ROOT/tests/run.sh")" || [[ "$output" != *"$tmp/brew/bin/brew install flock"* ]]; then
+	printf 'not ok - the test gate enters the same session: %s\n' "$output" >&2
+	exit 1
+fi
+printf 'ok - the test gate enters the same session\n'
 
 # An app starts its agents with only the system's folders on PATH. Each entry
 # point must still find what Dotfiles installed, spaces in the path included.
@@ -56,9 +63,12 @@ path_seen() {
 }
 added="$home/bin:$home/.local/bin"
 node="$home/.nvm/versions/node/v26.1.0/bin"
-# Folders that have no npx of their own, whatever this machine installs.
+# Folders that have no npx of their own, whatever this machine installs, and a
+# Linux answer everywhere: on a Mac the session would add Homebrew's folders.
 mkdir -p -- "$tmp/system"
-for tool in bash cat dirname env readlink uname; do ln -s -- "$(type -P "$tool")" "$tmp/system/$tool"; done
+printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n' >"$tmp/system/uname"
+chmod +x -- "$tmp/system/uname"
+for tool in bash cat dirname env readlink; do ln -s -- "$(type -P "$tool")" "$tmp/system/$tool"; done
 for entry in "$ROOT/bin/agentbot" "$ROOT/install.sh"; do
 	name="${entry##*/}"
 	while IFS='|' read -r label given expected; do

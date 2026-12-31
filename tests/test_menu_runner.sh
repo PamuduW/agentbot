@@ -79,10 +79,23 @@ fi
 # Without python3 the shared Bash loop answers instead, and must answer the
 # same. This is the path a machine takes before it has a runtime -- and the one
 # Dotfiles takes permanently.
+#
+# A folder of its own, because /usr/bin has a python3 on most machines. Enter is
+# a newline here: a terminal turns the key's carriage return into one.
 stub="$work/nopy"
 mkdir -p "$stub"
+for tool in bash cat dirname env grep readlink sed stty tr uname; do
+	ln -s -- "$(type -P "$tool")" "$stub/$tool"
+done
 expect 'a machine without python3 gets the same answer' '0|status' \
-	"$(PATH="$stub:/usr/bin:/bin" run_menu '\r' "PATH=$stub:/usr/bin:/bin")"
+	"$(run_menu '\n' -u AGENTBOT_PYTHON "PATH=$stub")"
+if grep -Fq 'Agentbot' "$work/out" && ! PATH="$stub" command -v python3 >/dev/null; then
+	printf 'ok - the Bash menu drew that answer\n'
+	passed=$((passed + 1))
+else
+	printf 'not ok - the Bash menu drew that answer\n'
+	failed=$((failed + 1))
+fi
 
 printf '\nRan %d menu-runner test(s); %d failure(s).\n' "$((passed + failed))" "$failed"
 ((failed == 0))

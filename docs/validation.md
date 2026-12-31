@@ -11,9 +11,10 @@ Bash syntax, ShellCheck and shfmt, `zizmor` over the workflows, the
 shared-contract check, and `git diff --check`. A missing tool fails the gate
 unless `AGENTBOT_ALLOW_SKIP=1`.
 
-The Python suite runs in up to four parallel shards, balanced by file size
-(`AGENTBOT_TEST_JOBS` sets the number); a passing test's output is buffered
-and a failing shard's is printed in full. The seeded memory stress test, about
+The Python suite runs one process per test file, up to four at a time
+(`AGENTBOT_TEST_JOBS` sets the number). More do not help: most of the time goes
+into starting Git, which the kernel limits. A passing test's output is buffered
+and a failing file's is printed in full. The seeded memory stress test, about
 a minute and a half on its own, is a slow lane: it runs when
 `AGENTBOT_SLOW_TESTS=1`, which CI sets on its daily and dispatched runs but not
 on a push. Run it locally before changing the sync engine:
@@ -24,6 +25,9 @@ AGENTBOT_SLOW_TESTS=1 env -u NO_COLOR bash tests/run.sh
 
 CI runs the gate on every push to `main` and `development`, on Python 3.10,
 and daily on 3.10 and 3.12 with the slow lane.
+A second job runs it on an Apple Silicon Mac with Homebrew's Python. On a Mac
+the gate also needs the Homebrew packages the product does, and `shellcheck`,
+`shfmt` and `ripgrep`; it names a missing one.
 
 It needs a `dotfiles-shared` checkout: Agentbot resolves it as a sibling, at
 `$HOME/dotfiles-shared`, or wherever `DOTFILES_SHARED_DIR` points. The

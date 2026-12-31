@@ -70,6 +70,33 @@ jobs:
           AGENTBOT_SLOW_TESTS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: bash tests/run.sh
 
+  mac:
+    name: test (Apple Silicon)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: agentbot
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: PamuduW/dotfiles-shared
+          path: dotfiles-shared
+      # A virtual environment, as on a developer's machine: the gate puts
+      # Homebrew's folders first, so another Python on PATH would not be used.
+      - name: Install dependencies
+        working-directory: agentbot
+        run: |
+          brew install bash coreutils flock git grep python3 shellcheck shfmt ripgrep
+          /opt/homebrew/bin/python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt 'zizmor==1.30.1'
+      # Started by Apple's own Bash, which the gate must leave by itself.
+      - name: Run the full gate
+        working-directory: agentbot
+        run: /bin/bash tests/run.sh
+
   descriptors:
     name: GitHub MCP descriptor drift
     # Weekly only, and only when the token exists. The contract pins eighteen

@@ -160,9 +160,30 @@ def _branch(root: Path) -> str:
     return _git(root, "symbolic-ref", "--short", "HEAD").stdout.strip()
 
 
-def _state(root: Path, *, create: bool = True) -> Path:
+# Every step of a sync asks where the state folder is. An answer is kept while the
+# same `.git` folder is there; anything else, such as a linked worktree's `.git`
+# file, is asked again each time.
+_git_dirs: dict[tuple[str, str | None], tuple[tuple[int, int], Path]] = {}
+
+
+def _git_dir(root: Path) -> Path:
+    key = (os.path.abspath(root), os.environ.get("GIT_DIR"))
+    try:
+        found = os.lstat(root / ".git")
+    except OSError:
+        found = None
+    seen = (found.st_dev, found.st_ino) if found and stat.S_ISDIR(found.st_mode) else None
+    kept = _git_dirs.get(key)
+    if seen and kept and kept[0] == seen:
+        return kept[1]
     git_dir = Path(_git(root, "rev-parse", "--absolute-git-dir").stdout.strip())
-    path = git_dir / STATE_DIR
+    if seen:
+        _git_dirs[key] = (seen, git_dir)
+    return git_dir
+
+
+def _state(root: Path, *, create: bool = True) -> Path:
+    path = _git_dir(root) / STATE_DIR
     if create:
         path.mkdir(mode=0o700, exist_ok=True)
     return path
