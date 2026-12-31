@@ -9,6 +9,9 @@ Confluence, including the table” or “Draft a Jira update and copy only the
 comment”. Review the pasted draft before submitting. Drafting on its own
 leaves the clipboard untouched.
 
+On a Mac, copying is not supported yet. The command says so and changes
+nothing; `--preview` works.
+
 In chat, type `jira copy`, `confluence copy` or `conf copy` after the
 answer you want. A second shortcut reuses the same answer and skips the
 copy confirmation. Paste before switching destinations because each copy

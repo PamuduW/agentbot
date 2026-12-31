@@ -81,6 +81,15 @@ class ClipboardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     clipboard.read_source(source, False)
 
+    @patch.object(clipboard, "POWERSHELL", Path("/nonexistent/powershell.exe"))
+    @patch("src.clipboard.subprocess.run")
+    def test_a_missing_clipboard_names_this_platform(self, run):
+        for mac, message in ((True, "Mac clipboard is not supported yet"), (False, "Use WSL")):
+            with self.subTest(mac=mac), patch.object(clipboard, "on_mac", return_value=mac):
+                with self.assertRaisesRegex(ValueError, message):
+                    clipboard.publish("foo", None)
+        run.assert_not_called()
+
     @patch.object(clipboard, "POWERSHELL", Path(sys.executable))
     @patch("src.clipboard.subprocess.run")
     def test_single_static_command_receives_only_stdin_data(self, run):

@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from .host import on_mac
+
 if TYPE_CHECKING:
     from markdown_it.token import Token
 
@@ -164,6 +166,11 @@ def publish(text: str, fragment: str | None) -> None:
     rich = cf_html(fragment) + b"\0" if fragment else b""
     payload = base64.b64encode(plain) + b"\n" + base64.b64encode(rich) + b"\n"
     if not POWERSHELL.is_file():
+        if on_mac():
+            raise ValueError(
+                "Copying to the Mac clipboard is not supported yet. Nothing was copied. "
+                "Use --preview to print the result."
+            )
         raise ValueError(
             "Windows PowerShell unavailable. Use WSL with Windows interop or --preview."
         )
