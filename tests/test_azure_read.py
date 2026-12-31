@@ -8,6 +8,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -313,6 +314,20 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SocketTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_caller_is_served_where_it_cannot_be_identified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.object(azure_broker.sys, "platform", "darwin"):
+            os.chmod(directory, 0o700)
+            path = Path(directory) / "agentbot" / "azure.sock"
+            ready = asyncio.Event()
+            broker = azure_broker.AzureBroker(azure_broker.prepare([make_token()]))
+            task = asyncio.create_task(azure_broker.serve(broker, path, ready=ready.set))
+            await asyncio.wait_for(ready.wait(), 5)
+            with self.assertRaises(azure_broker.BrokerUnavailableError):
+                await azure_broker.request({"op": "status"}, path=path)
+            broker.stopped.set()
+            await asyncio.wait_for(task, 5)
+
+    @unittest.skipUnless(sys.platform == "linux", "the broker serves only on Linux")
     async def test_round_trip_through_a_private_socket(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             os.chmod(directory, 0o700)
@@ -335,6 +350,7 @@ class SocketTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, 5)
             self.assertFalse(path.exists())
 
+    @unittest.skipUnless(sys.platform == "linux", "the broker serves only on Linux")
     async def test_mcp_calls_pass_through_the_broker(self) -> None:
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_RUNTIME_DIR": directory}):
             os.chmod(directory, 0o700)

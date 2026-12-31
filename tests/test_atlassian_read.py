@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import ssl
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,6 +98,7 @@ class AtlassianReadTests(unittest.IsolatedAsyncioTestCase):
             "system trust roots were not loaded",
         )
 
+    @unittest.skipIf(sys.platform == "darwin", "a Mac has no distro bundle")
     def test_standalone_python_loads_the_distro_bundle_when_its_defaults_are_empty(self) -> None:
         bundle = Path("/etc/ssl/certs/ca-certificates.crt")
         self.assertTrue(bundle.is_file())
@@ -127,6 +129,8 @@ class AtlassianReadTests(unittest.IsolatedAsyncioTestCase):
 
     def test_explicit_certificate_bundle_does_not_add_the_distro_roots(self) -> None:
         bundle = Path("/etc/ssl/certs/ca-certificates.crt")
+        if sys.platform == "darwin":
+            bundle = Path(ssl.get_default_verify_paths().cafile or "")
         roots = ssl.create_default_context(cafile=str(bundle)).get_ca_certs(binary_form=True)
         self.assertGreater(len(roots), 1)
         with tempfile.TemporaryDirectory() as temporary:

@@ -888,6 +888,10 @@ class InstallExecutionTests(unittest.TestCase):
 
 class UniversalSettingsTests(unittest.TestCase):
     def setUp(self) -> None:
+        # These hosts are WSL's. MacHostTests has the one a Mac gets.
+        patcher = mock.patch.object(vscode_module, "on_mac", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -1000,6 +1004,10 @@ class UniversalSettingsTests(unittest.TestCase):
 
 class PreviewTests(unittest.TestCase):
     def setUp(self) -> None:
+        # These hosts are WSL's. MacHostTests has the one a Mac gets.
+        patcher = mock.patch.object(vscode_module, "on_mac", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)

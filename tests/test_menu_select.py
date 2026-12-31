@@ -284,6 +284,10 @@ class CheckboxTests(unittest.TestCase):
         selection, _ = self._run([DOWN, DOWN, DOWN, DOWN, SPACE, ENTER])
         self.assertEqual(selection, [1, 1, 0])
 
+    def test_keys_that_arrive_together_are_all_read(self) -> None:
+        selection, _ = self._run([DOWN + DOWN + UP + SPACE + b"\x1bOB" + SPACE + ENTER])
+        self.assertEqual(selection, [1, 0, 0])
+
     def test_paging_moves_a_screen_and_stops_at_the_last_entry(self) -> None:
         spec = dict(CHECKBOX)
         spec["labels"] = [f"entry {index}" for index in range(20)]
