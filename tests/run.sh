@@ -63,11 +63,15 @@ export XDG_CACHE_HOME="$TEST_HOME/cache" XDG_DATA_HOME="$TEST_HOME/data"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
 unset AGENTBOT_MEMORY_DIR AGENTBOT_MEMORY_ROOT GIT_CONFIG_GLOBAL
 
+# One failure does not hide the rest: every check runs, and the end lists what
+# failed. Bash ignores `set -e` in a function called this way, so a check that
+# is a function returns its own status.
+failed_checks=()
 run_check() {
 	local label="$1" started=$SECONDS elapsed
 	shift
 	printf '\n==> %s\n' "$label"
-	"$@"
+	"$@" || failed_checks+=("$label")
 	elapsed=$((SECONDS - started))
 	printf '<== %s (%ss)\n' "$label" "$elapsed"
 }
@@ -124,7 +128,7 @@ python_unit_tests() {
 if require_tool coverage "Coverage"; then
 	coverage erase
 	run_check "Python unit tests with coverage" python_unit_tests coverage run -p
-	coverage combine -q
+	run_check "Coverage data" coverage combine -q
 	run_check "Coverage" coverage report
 else
 	run_check "Python unit tests" python_unit_tests python3
@@ -145,4 +149,9 @@ fi
 run_check "Shared contract" bash "$ROOT/tests/check_shared_contract.sh"
 run_check "Whitespace errors" git diff --check
 
+if ((${#failed_checks[@]} > 0)); then
+	printf '\nFailed Agentbot checks:\n' >&2
+	printf '  %s\n' "${failed_checks[@]}" >&2
+	exit 1
+fi
 printf '\nAll Agentbot checks passed in %ss.\n' "$((SECONDS - total_started))"

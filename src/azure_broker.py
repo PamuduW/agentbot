@@ -471,6 +471,8 @@ class AzureBroker:
 
 
 def _peer_is_self(writer: asyncio.StreamWriter) -> bool:
+    if sys.platform != "linux":
+        return False  # SO_PEERCRED is Linux's; without it no caller can be proved.
     connection = writer.get_extra_info("socket")
     if connection is None:
         return False
