@@ -33,11 +33,19 @@ from typing import Any
 
 from .atomic_io import write_text_atomic
 from .memory import MARKER, REGISTRY, SUPPORTED_SCHEMA, MemoryVaultError, read_marker
+from .paths import same_folder
 
 CONFIG_NAME = "memory.json"
 CONFIG_VERSION = 1
-# A vault under a volatile root is lost on reboot.
-VOLATILE_ROOTS: tuple[str, ...] = ("/tmp", "/var/tmp")
+# A vault under a volatile root is lost on reboot. macOS links the first two into
+# /private, and gives each user a temporary directory below /var/folders.
+VOLATILE_ROOTS: tuple[str, ...] = (
+    "/tmp",
+    "/var/tmp",
+    "/private/tmp",
+    "/private/var/tmp",
+    "/private/var/folders",
+)
 WSL_DRIVE = re.compile(r"^/mnt/[a-z](/|$)")
 SCP_URL = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$")
 NEW_VAULT_GITIGNORE = "exports/*\n!exports/README.md\n"
@@ -260,7 +268,7 @@ def check_existing(path: Path) -> Path:
         raise MemoryVaultError(f"{path} is a symlink; point setup at the real checkout")
     resolved = path.resolve()
     top = _git("-C", str(resolved), "rev-parse", "--show-toplevel")
-    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != resolved:
+    if top.returncode != 0 or not same_folder(Path(top.stdout.strip()), resolved):
         raise MemoryVaultError(f"{resolved} is not the top of a Git checkout")
     read_marker(resolved)
     return resolved

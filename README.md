@@ -141,8 +141,9 @@ in your own terminal (inside WSL when using Windows).
 
    Use an empty or nonexistent destination outside other Git repositories.
    On WSL, keep it on the Linux filesystem, such as `~/agent-memory`, rather
-   than a Windows drive under `/mnt/c`. Setup creates the initial local
-   commit and records the vault location; it does not push.
+   than a Windows drive under `/mnt/c`. On a Mac, keep it out of folders that
+   iCloud Drive syncs, which can include Desktop and Documents. Setup creates
+   the initial local commit and records the vault location; it does not push.
 
 4. Push the initial vault and check its state:
 

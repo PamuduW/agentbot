@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from .memory import SCANNER, MemoryVaultError, read_marker, validate, vault_id
+from .paths import same_folder
 
 MANIFEST_VERSION = 1
 MIRROR = "local.git"
@@ -98,7 +99,7 @@ def source_identity(vault: Path) -> dict[str, Any]:
 
 
 def _inside(child: Path, parent: Path) -> bool:
-    return child == parent or parent in child.parents
+    return any(same_folder(folder, parent) for folder in (child, *child.parents))
 
 
 def _check_destination(vault: Path, destination: Path) -> None:

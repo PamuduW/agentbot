@@ -13,7 +13,7 @@ import tomlkit
 from . import memory, memory_client_hooks, memory_projects
 from .atomic_io import ChangedOnDiskError, write_text_atomic
 from .mcp_render import parse_mcp_config
-from .paths import AgentbotPaths
+from .paths import AgentbotPaths, same_folder
 
 
 @dataclass(frozen=True)
@@ -148,7 +148,7 @@ def prepare(
         raise memory.MemoryVaultError("unsupported memory configuration surface")
     checkout = checkout.resolve()
     identity = memory_projects.repo_identity(checkout)
-    if identity is None or identity.toplevel.resolve() != checkout:
+    if identity is None or not same_folder(identity.toplevel, checkout):
         raise memory.MemoryVaultError("memory configuration requires the repository root")
     memory_projects.require_project(vault, checkout, paths.config_home)
     if paths.config_home.name != "agentbot":
