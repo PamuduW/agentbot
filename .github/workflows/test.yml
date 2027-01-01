@@ -96,6 +96,11 @@ jobs:
       - name: Run the full gate
         working-directory: agentbot
         run: /bin/bash tests/run.sh
+      # It adds and removes a system account, which a throwaway runner allows.
+      - name: The Azure service keeps a token from its owner's programs
+        if: ${{ !cancelled() }}
+        working-directory: agentbot
+        run: /opt/homebrew/bin/bash tests/native/azure_service.sh
 
   descriptors:
     name: GitHub MCP descriptor drift

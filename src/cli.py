@@ -19,6 +19,7 @@ from .boot_memory import add_arguments as add_boot_memory_arguments
 from .commands import CommandSpec, command_by_name
 from .diagnostics import Diagnostics
 from .graphify import GraphifyIntegration
+from .host import on_mac
 from .lifecycle import Lifecycle
 from .memory import WARNING_RULES
 from .paths import AgentbotPaths, default_paths
@@ -1450,6 +1451,8 @@ def _add_azure_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     azure_sub.add_parser("lock", help="Stop the broker and forget the token")
     azure_sub.add_parser("status", help="Show whether Azure is unlocked, and until when")
+    azure_sub.add_parser("setup", help="On a Mac: install or update the service that holds the tokens")
+    azure_sub.add_parser("remove", help="On a Mac: remove that service and its hidden account")
 
 
 def _describe_unlock(summary: dict[str, Any]) -> str:
@@ -1482,18 +1485,54 @@ def _read_azure_tokens(from_stdin: bool) -> list[str]:
     return [token for token in tokens if token]
 
 
+def _handle_azure_service(context: CommandContext, command: str) -> int:
+    from . import azure_mac
+    from .azure_broker import BrokerError
+
+    if not on_mac():
+        print(f"  `agentbot azure {command}` is only for a Mac; here `agentbot azure unlock` needs no setup.")
+        return 1
+    print("  This needs an administrator's password.")
+    try:
+        if command == "setup":
+            azure_mac.setup(context.paths.root)
+        else:
+            azure_mac.remove()
+    except (BrokerError, OSError) as error:
+        print(f"  {error}", file=sys.stderr)
+        return 1
+    print("  Azure service ready. Unlock it with `agentbot azure unlock`." if command == "setup"
+          else "  Azure service removed.")
+    return 0
+
+
+def _report_outdated_azure_service(root: Path) -> None:
+    from . import azure_mac
+
+    if on_mac() and azure_mac.state(root) == "outdated":
+        print("  The Azure service is from another Agentbot version; update it with `agentbot azure setup`.")
+
+
 def _handle_azure(context: CommandContext) -> int:
     from . import azure_broker
     from .azure_read_ops import AzureReadError
 
     command = context.args.azure_command
+    if command in {"setup", "remove"}:
+        return _handle_azure_service(context, command)
     if command == "status":
         summary = azure_broker.status()
         print("  Azure is locked." if summary is None else f"  Azure is unlocked {_describe_unlock(summary)}.")
+        _report_outdated_azure_service(context.paths.root)
         return 0
     if command == "lock":
         print("  Azure locked." if azure_broker.lock() else "  Azure was already locked.")
         return 0
+    try:
+        azure_broker.protect_token_reader()
+    except (azure_broker.BrokerError, OSError, ValueError) as error:
+        print(f"  {error}", file=sys.stderr)
+        return 1
     tokens = _read_azure_tokens(context.args.stdin)
     try:
         unlock = azure_broker.prepare(tokens, context.args.devops_org)
@@ -1506,6 +1545,7 @@ def _handle_azure(context: CommandContext) -> int:
         tokens.clear()
     # The broker's own summary names the organizations it found.
     print(f"  Azure unlocked {_describe_unlock(azure_broker.status() or unlock.summary())}.")
+    _report_outdated_azure_service(context.paths.root)
     print("  Sign out of the Azure CLI now: az logout")
     return 0
 

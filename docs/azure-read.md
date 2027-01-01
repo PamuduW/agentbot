@@ -20,6 +20,7 @@ deployments, events). It is **off by default**; see
    only: never in a file, an argument, an environment variable or a report.
 3. With an Azure DevOps token, it first lists the organizations your account
    belongs to (see [Azure DevOps tools](#azure-devops-tools)).
+   A Mac cannot hide a process that way; see [On a Mac](#on-a-mac).
 4. It listens on `$XDG_RUNTIME_DIR/agentbot/azure.sock` (mode 600, only
    processes of your own user may connect) and sends only the fixed reads
    below, each to its own host: `management.azure.com` or
@@ -68,6 +69,35 @@ agentbot azure lock     # stop the broker now
 
 `agentbot mcp status` shows each Azure entry as locked (info), unlocked, or
 unlocked without the token it needs.
+
+## On a Mac
+
+macOS has no equivalent of a non-dumpable process, but it lets nobody except
+root open a process of another user. So there the broker is a small service
+that runs under a hidden account of its own, `_agentbot_azure`. Set it up once,
+with an administrator's password:
+
+```bash
+agentbot azure setup    # again after an update, when `azure status` says so
+agentbot azure remove   # the service, its files and its account
+```
+
+Setup copies the broker and its Python packages to
+`/Library/Application Support/Agentbot/azure-<your user number>`, where only root can
+change them, and registers the service with the system. It refuses a checkout
+that `unlock` would refuse. After that, `unlock`, `lock` and `status` work as
+above and need no administrator. The system starts the service when something
+connects to `/var/run/agentbot-azure-<your user number>.sock`, which only your user can
+open. The service answers only you, and exits on `lock`, before the token
+expires, or after 30 seconds without a token.
+
+Two differences remain. The service uses the Python that Agentbot uses, such as
+Homebrew's, which belongs to you: a program of yours that changed that Python
+could reach the next token, as one that changes Agentbot's `.venv` could on
+Linux. And `agentbot azure unlock` itself holds the token for a moment under
+your account; to read it there, a program needs a debugger, which macOS asks an
+administrator to allow. The service uses the system's proxy settings, not proxy
+variables from your shell.
 
 ## Azure Resource Manager tools
 
@@ -229,7 +259,8 @@ agents not obtaining a token:
 |---|---|
 | An agent reads a token file | There is none. |
 | An agent reads a cluster credential | It never leaves the broker. |
-| An agent reads the broker's memory or environment | Blocked: non-dumpable, not the agent's child, token not in its environment. |
+| An agent reads the broker's memory or environment | Blocked: non-dumpable, not the agent's child, token not in its environment. On a Mac: a process of another user. |
+| An agent reads the memory of `agentbot azure unlock` | Blocked on Linux: it is non-dumpable before it reads a token. On a Mac: see [On a Mac](#on-a-mac). |
 | An agent asks the broker for a write | Refused: no such operation exists. |
 | An agent kills the broker or fakes the socket | Denial of service only; a fake broker has no token. |
 | An agent copies the az sign-in cache while you are signed in | Possible during that window; unlock with no agent running, or use Cloud Shell. |
@@ -253,5 +284,6 @@ the per-call organization check, the broker's final host-and-method check,
 Kubernetes redaction and the pod summary, broker responses against a fake
 transport (including the cluster CA flow), a real socket round trip, the
 install check, the opt-in AKS entry, and a started broker's protected
-`/proc` entries.
+`/proc` entries. `tests/native/azure_service.sh` sets the Mac service up on a
+GitHub runner, tries to reach its memory as the owner, and removes it again.
 Live acceptance runs on a machine with a real token (see the workspace plan).

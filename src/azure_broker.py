@@ -6,6 +6,9 @@ processes of the same user can neither trace it nor read its memory or
 environment, keeps the token only in memory, and answers on a private Unix
 socket. It sends nothing but the requests `azure_read_ops` builds, and exits
 shortly before the token expires.
+
+A Mac has no such mark, so there the broker runs under an account of its own:
+see `azure_daemon`, which serves, and `azure_mac`, which sets it up.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import ctypes
 import json
 import os
 import re
+import resource
 import socket
 import ssl
 import stat
@@ -24,7 +28,7 @@ import struct
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -63,6 +67,15 @@ LOCKED_MESSAGE = (
     "`agentbot azure unlock`; see agentbot/docs/azure-read.md."
 )
 _PEER_CREDENTIALS = struct.Struct("3i")
+# Darwin's SOL_LOCAL and LOCAL_PEERCRED, and the start of its `struct xucred`:
+# version, effective user. Python names neither constant there.
+_DARWIN_PEER_CREDENTIALS = (0, 1, 76)
+_DARWIN_XUCRED = struct.Struct("II")
+MAC_SERVICE_USER = "_agentbot_azure"
+MAC_SETUP_MESSAGE = (
+    "Azure needs a one-time setup on this Mac. In your own terminal, run `agentbot azure setup`; "
+    "see agentbot/docs/azure-read.md."
+)
 
 
 class BrokerUnavailableError(RuntimeError):
@@ -84,6 +97,9 @@ def runtime_directory(environ: Mapping[str, str] | None = None) -> Path:
 
 
 def socket_path(environ: Mapping[str, str] | None = None) -> Path:
+    if sys.platform == "darwin":
+        # launchd owns this one, in a folder only root can change.
+        return Path(f"/var/run/agentbot-azure-{os.getuid()}.sock")
     return runtime_directory(environ) / "azure.sock"
 
 
@@ -100,9 +116,22 @@ def _private_directory(path: Path) -> Path:
 
 
 def make_non_dumpable() -> None:
+    if sys.platform != "linux":
+        raise BrokerError(-32603, "Only Linux can protect this process's memory")
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), "could not protect the broker's memory")
+
+
+def protect_token_reader() -> None:
+    """Protect the command that reads the tokens, before it reads them.
+
+    On a Mac only its core dumps can be turned off: reading its memory takes a
+    debugger, which macOS asks an administrator to allow.
+    """
+    if sys.platform == "linux":
+        make_non_dumpable()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
 def _azure_message(response: httpx.Response, body: bytes) -> str:
@@ -470,39 +499,52 @@ class AzureBroker:
             raise BrokerError(-32000, f"{label} returned a response that is not JSON") from None
 
 
-def _peer_is_self(writer: asyncio.StreamWriter) -> bool:
-    if sys.platform != "linux":
-        return False  # SO_PEERCRED is Linux's; without it no caller can be proved.
-    connection = writer.get_extra_info("socket")
+def peer_uid(connection: Any) -> int | None:
+    """The user at the other end of a Unix socket, or None when it cannot be proved."""
     if connection is None:
-        return False
+        return None
     try:
-        raw = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, _PEER_CREDENTIALS.size)
-    except OSError:
-        return False
-    _pid, uid, _gid = _PEER_CREDENTIALS.unpack(raw)
-    return bool(uid == os.getuid())
+        if sys.platform == "linux":
+            raw = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, _PEER_CREDENTIALS.size)
+            return int(_PEER_CREDENTIALS.unpack(raw)[1])
+        if sys.platform == "darwin":
+            version, uid = _DARWIN_XUCRED.unpack_from(connection.getsockopt(*_DARWIN_PEER_CREDENTIALS))
+            return int(uid) if version == 0 else None
+    except (OSError, struct.error):
+        pass
+    return None
+
+
+async def answer(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    handle: Callable[[object], Awaitable[dict[str, Any]]],
+    *,
+    owner: int,
+) -> None:
+    """Answer one message from `owner`; anyone else is not answered at all."""
+    try:
+        if peer_uid(writer.get_extra_info("socket")) != owner:
+            return
+        line = await asyncio.wait_for(reader.readline(), timeout=10)
+        try:
+            message = json.loads(line)
+        except ValueError:
+            message = None
+        reply = await handle(message)
+        writer.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
+        await writer.drain()
+    except (asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError, ConnectionError):
+        pass
+    finally:
+        writer.close()
+        with contextlib.suppress(ConnectionError):
+            await writer.wait_closed()
 
 
 async def serve(broker: AzureBroker, path: Path, *, ready: Callable[[], None] | None = None) -> None:
     async def on_connection(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        try:
-            if not _peer_is_self(writer):
-                return
-            line = await asyncio.wait_for(reader.readline(), timeout=10)
-            try:
-                message = json.loads(line)
-            except ValueError:
-                message = None
-            reply = await broker.handle(message)
-            writer.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
-            await writer.drain()
-        except (asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError, ConnectionError):
-            pass
-        finally:
-            writer.close()
-            with contextlib.suppress(ConnectionError):
-                await writer.wait_closed()
+        await answer(reader, writer, broker.handle, owner=os.getuid())
 
     _private_directory(path.parent)
     previous = os.umask(0o177)
@@ -525,6 +567,20 @@ async def serve(broker: AzureBroker, path: Path, *, ready: Callable[[], None] | 
                 path.unlink()
 
 
+def _check_mac_service(connection: socket.socket) -> None:
+    """On a Mac, send nothing to a socket that launchd or the service did not open."""
+    if sys.platform != "darwin":
+        return
+    import pwd
+
+    try:
+        trusted = {0, pwd.getpwnam(MAC_SERVICE_USER).pw_uid}
+    except KeyError:
+        trusted = {0}
+    if peer_uid(connection) not in trusted:
+        raise BrokerUnavailableError("Refused an Azure socket that is not Agentbot's service")
+
+
 def request_sync(message: Mapping[str, Any], *, path: Path | None = None, timeout: float = 5) -> object:
     """Send one message to the broker and return its result (blocking)."""
     target = path or socket_path()
@@ -532,6 +588,7 @@ def request_sync(message: Mapping[str, Any], *, path: Path | None = None, timeou
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(timeout)
             connection.connect(str(target))
+            _check_mac_service(connection)
             connection.sendall(json.dumps(message).encode("utf-8") + b"\n")
             data = b""
             while not data.endswith(b"\n"):
@@ -583,7 +640,8 @@ def _result(data: bytes) -> object:
 def status(path: Path | None = None) -> dict[str, Any] | None:
     """The running broker's token summary, or None when locked."""
     try:
-        result = request_sync({"op": "status"}, path=path, timeout=2)
+        # On a Mac this may have to start the service first.
+        result = request_sync({"op": "status"}, path=path, timeout=5 if sys.platform == "darwin" else 2)
     except (BrokerUnavailableError, BrokerError):
         return None
     return result if isinstance(result, dict) else None
@@ -594,6 +652,8 @@ def lock(path: Path | None = None) -> bool:
         request_sync({"op": "lock"}, path=path, timeout=2)
     except (BrokerUnavailableError, BrokerError):
         return False
+    if sys.platform == "darwin":
+        return True  # The service drops the token before it answers; launchd keeps the socket.
     target = path or socket_path()
     deadline = time.monotonic() + 5
     while target.exists() and time.monotonic() < deadline:
@@ -634,6 +694,16 @@ def check_installation(root: Path | None = None) -> None:
         )
 
 
+def _unlock_mac_service(message: dict[str, Any], path: Path) -> None:
+    if not path.exists():
+        raise BrokerError(-32603, MAC_SETUP_MESSAGE)
+    try:
+        # Time for the service to start and to list the organizations.
+        request_sync({"op": "unlock", **message}, path=path, timeout=150)
+    except BrokerUnavailableError as error:
+        raise BrokerError(-32603, f"The Azure service did not take the token ({error})") from None
+
+
 def start(
     unlock: Unlock, *, root: Path | None = None, environ: Mapping[str, str] | None = None
 ) -> None:
@@ -643,6 +713,10 @@ def start(
     failure there comes back as the error this raises.
     """
     environ = os.environ if environ is None else environ
+    message = {"tokens": list(unlock.tokens.values()), "devops_organizations": list(unlock.devops_organizations)}
+    if sys.platform == "darwin":
+        _unlock_mac_service(message, socket_path(environ))
+        return
     lock(socket_path(environ))
     keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR",
             "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "LANG")
@@ -658,7 +732,6 @@ def start(
     )
     if process.stdin is None or process.stdout is None:
         raise BrokerError(-32603, "The Azure broker did not start")
-    message = {"tokens": list(unlock.tokens.values()), "devops_organizations": list(unlock.devops_organizations)}
     process.stdin.write(json.dumps(message).encode("utf-8"))
     process.stdin.close()
     line = process.stdout.readline()
