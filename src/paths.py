@@ -76,6 +76,32 @@ class AgentbotPaths:
         return self.config_home / "backups" / "mcp"
 
 
+def recorded_path(path: str | Path) -> Path:
+    """The canonical form of a path that a saved record names.
+
+    A record can come from another machine. Links here say nothing about a
+    folder that is not here: macOS turns every `/home/...` into another path.
+    """
+    named = Path(path).expanduser()
+    if named.is_absolute() and not named.parent.exists():
+        return Path(os.path.normpath(named))
+    return named.resolve(strict=False)
+
+
+def same_folder(first: Path, second: Path) -> bool:
+    """Whether two paths name one folder, also where letter case does not count.
+
+    A Mac's disk ignores case, and resolving a path there keeps the case it was
+    typed in, so equal folders can have unequal paths.
+    """
+    if first == second:
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
 def default_paths(root: Path | None = None) -> AgentbotPaths:
     home = Path.home()
     product_root = root or Path(

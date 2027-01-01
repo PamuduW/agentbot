@@ -148,10 +148,25 @@ class KeyReader:
                 if nxt is None:
                     break
                 sequence += nxt
+                if _escape_is_complete(sequence):
+                    break
             if not sequence:
                 return "cancel"
             return _ESCAPE_SEQUENCES.get(sequence, "ignore")
         return _KEYS.get(char, "ignore")
+
+
+def _escape_is_complete(sequence: str) -> bool:
+    """Whether the key ends here, so that the next one is left to be read.
+
+    Waiting for a pause instead would swallow a key pressed right after an
+    arrow, or one that a busy machine delivers together with it.
+    """
+    if sequence[0] == "[":
+        # Not another "[": a Linux console sends "[[A" for F1.
+        last = sequence[-1]
+        return last == "~" or (last.isascii() and last.isalpha())
+    return sequence[0] != "O" or len(sequence) == 2
 
 
 def _selectable(types: list[str], index: int) -> bool:

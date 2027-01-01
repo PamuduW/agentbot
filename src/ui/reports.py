@@ -1734,8 +1734,10 @@ def print_vscode_report(report) -> None:
         elif plan.is_noop:
             settings_rows.append((scope, "current", "ok"))
         else:
-            summary = f"{len(plan.additions)} to add, {len(plan.changes)} to change"
-            settings_rows.append((scope, f"{summary} in {plan.path}", "check"))
+            done = report.applied
+            added, changed = ("added", "changed") if done else ("to add", "to change")
+            summary = f"{len(plan.additions)} {added}, {len(plan.changes)} {changed}"
+            settings_rows.append((scope, f"{summary} in {plan.path}", "ok" if done else "check"))
     if settings_rows:
         print()
         print_section("\u2500\u2500 Settings \u2500\u2500")

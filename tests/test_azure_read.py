@@ -8,6 +8,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -18,7 +19,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 
 from mcp import MCPError
-from src import azure_broker
+from src import azure_broker, azure_daemon, azure_mac
 from src.azure_aks_ops import ALLOWED_PATH
 from src.azure_operations import ALL as ALL_OPERATIONS
 from src.azure_operations import shape
@@ -313,6 +314,20 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SocketTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_caller_is_served_where_it_cannot_be_identified(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.object(azure_broker, "peer_uid", return_value=None):
+            os.chmod(directory, 0o700)
+            path = Path(directory) / "agentbot" / "azure.sock"
+            ready = asyncio.Event()
+            broker = azure_broker.AzureBroker(azure_broker.prepare([make_token()]))
+            task = asyncio.create_task(azure_broker.serve(broker, path, ready=ready.set))
+            await asyncio.wait_for(ready.wait(), 5)
+            with self.assertRaises(azure_broker.BrokerUnavailableError):
+                await azure_broker.request({"op": "status"}, path=path)
+            broker.stopped.set()
+            await asyncio.wait_for(task, 5)
+
+    @unittest.skipUnless(sys.platform == "linux", "the broker serves only on Linux")
     async def test_round_trip_through_a_private_socket(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             os.chmod(directory, 0o700)
@@ -335,6 +350,7 @@ class SocketTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, 5)
             self.assertFalse(path.exists())
 
+    @unittest.skipUnless(sys.platform == "linux", "the broker serves only on Linux")
     async def test_mcp_calls_pass_through_the_broker(self) -> None:
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_RUNTIME_DIR": directory}):
             os.chmod(directory, 0o700)
@@ -713,6 +729,7 @@ class DevOpsOrganizationTests(unittest.IsolatedAsyncioTestCase):
             await broker.load_organizations()
         await broker.close()
 
+    @patch.object(azure_broker.sys, "platform", "linux")
     def test_start_reports_a_discovery_failure(self) -> None:
         process = MagicMock()
         process.stdout.readline.return_value = b"error Could not list your Azure DevOps organizations\n"
@@ -736,6 +753,248 @@ class DevOpsContractTests(unittest.TestCase):
         self.assertEqual(DEVOPS_TOOLS, entry.allowed_tools)
         self.assertEqual(tuple(descriptor_fingerprint(t) for t in tools), entry.descriptor_fingerprints)
         self.assertEqual(("agentbot", "mcp", "serve", "--catalog-id", "azure_devops_read"), tuple(entry.entrypoint))
+
+
+class PeerTests(unittest.TestCase):
+    def test_the_caller_is_proved_on_this_system(self) -> None:
+        ours, theirs = socket.socketpair(socket.AF_UNIX)
+        with ours, theirs:
+            expected = os.getuid() if sys.platform == "linux" else azure_broker.peer_uid(ours)
+            self.assertEqual(expected, azure_broker.peer_uid(ours))
+        self.assertIsNone(azure_broker.peer_uid(None))
+
+    def test_a_simulated_mac_reads_the_effective_user(self) -> None:
+        connection = MagicMock()
+        with patch.object(azure_broker.sys, "platform", "darwin"):
+            connection.getsockopt.return_value = struct.pack("=IIh2x16I", 0, 501, 1, *range(16))
+            self.assertEqual(501, azure_broker.peer_uid(connection))
+            connection.getsockopt.assert_called_with(0, 1, 76)
+            for answer in (struct.pack("=IIh2x16I", 7, 501, 1, *range(16)), b"", b"\0" * 4):
+                connection.getsockopt.return_value = answer
+                self.assertIsNone(azure_broker.peer_uid(connection))
+            connection.getsockopt.side_effect = OSError
+            self.assertIsNone(azure_broker.peer_uid(connection))
+
+    def test_a_simulated_mac_sends_nothing_to_another_users_socket(self) -> None:
+        import pwd
+
+        connection = MagicMock()
+        account = MagicMock(pw_uid=480)
+        with patch.object(azure_broker.sys, "platform", "darwin"), patch.object(pwd, "getpwnam", return_value=account):
+            for uid, trusted in ((0, True), (480, True), (501, False), (None, False)):
+                with patch.object(azure_broker, "peer_uid", return_value=uid):
+                    if trusted:
+                        azure_broker._check_mac_service(connection)
+                    else:
+                        with self.assertRaises(azure_broker.BrokerUnavailableError):
+                            azure_broker._check_mac_service(connection)
+
+    def test_a_simulated_mac_without_the_service_says_how_to_set_it_up(self) -> None:
+        unlock = azure_broker.prepare([make_token()])
+        with (
+            patch.object(azure_broker.sys, "platform", "darwin"),
+            patch.object(azure_broker, "socket_path", return_value=Path("/nonexistent/azure.sock")),
+            self.assertRaisesRegex(azure_broker.BrokerError, "agentbot azure setup"),
+        ):
+            azure_broker.start(unlock)
+
+
+class MacDaemonTests(unittest.IsolatedAsyncioTestCase):
+    """The Mac's service, with a socket opened here in launchd's place."""
+
+    async def asyncSetUp(self) -> None:
+        # On a Mac the client would refuse this socket, which launchd did not open.
+        trusted = patch.object(azure_broker, "_check_mac_service")
+        trusted.start()
+        self.addCleanup(trusted.stop)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "azure.sock"
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listener.bind(str(self.path))
+        self.listener.listen()
+        self.addCleanup(lambda: self.listener.close())
+        self.requests: list[httpx.Request] = []
+
+    def transport(self) -> httpx.MockTransport:
+        def handle(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            if request.url.host == "app.vssps.visualstudio.com":
+                return httpx.Response(500)
+            return httpx.Response(200, json={"value": [SUB]})
+
+        return httpx.MockTransport(handle)
+
+    def start(self, owner: int | None = None, clock=time.time, idle_seconds: float = 20) -> asyncio.Task[None]:
+        daemon = azure_daemon.AzureDaemon(
+            os.getuid() if owner is None else owner,
+            make_broker=lambda unlock: azure_broker.AzureBroker(unlock, transport=self.transport(), clock=clock),
+            idle_seconds=idle_seconds,
+        )
+        task = asyncio.create_task(daemon.serve([self.listener]))
+        self.addCleanup(task.cancel)
+        return task
+
+    async def ask(self, **message: object) -> object:
+        return await azure_broker.request(message, path=self.path)
+
+    async def test_unlock_read_and_lock(self) -> None:
+        task = self.start()
+        with self.assertRaisesRegex(azure_broker.BrokerError, "Azure is locked"):
+            await self.ask(op="status")
+        token = make_token()
+        summary = await self.ask(op="unlock", tokens=[token], devops_organizations=[])
+        self.assertEqual(TENANT, summary["tenant_id"])
+        self.assertNotIn(token, json.dumps(summary))
+        self.assertEqual({"value": [SUB]}, await self.ask(op="call", name="azure_subscriptions", arguments={}))
+        self.assertEqual(f"Bearer {token}", self.requests[-1].headers["Authorization"])
+        with self.assertRaises(azure_broker.BrokerError):
+            await self.ask(op="call", name="azure_vm_start", arguments={})
+        # A second unlock replaces the first token.
+        other = make_token(upn="other@example.test")
+        await self.ask(op="unlock", tokens=[other])
+        await self.ask(op="call", name="azure_subscriptions", arguments={})
+        self.assertEqual(f"Bearer {other}", self.requests[-1].headers["Authorization"])
+        self.assertEqual("locked", await self.ask(op="lock"))
+        await asyncio.wait_for(task, 5)
+        self.assertTrue(self.path.exists(), "the socket belongs to launchd")
+
+    async def test_bad_tokens_and_failed_discovery_leave_it_locked(self) -> None:
+        self.start()
+        bad = make_token(aud="https://graph.microsoft.com")
+        for message, expected in (
+            ({"tokens": [bad]}, "not for Azure"),
+            ({"tokens": 3}, "Invalid unlock"),
+            ({}, "Invalid unlock"),
+            ({"tokens": [None]}, "."),
+            ({"tokens": [make_token(aud=DEVOPS)]}, "Could not list your Azure DevOps"),
+        ):
+            with self.assertRaisesRegex(azure_broker.BrokerError, expected) as refused:
+                await self.ask(op="unlock", **message)
+            self.assertNotIn(bad, str(refused.exception))
+            with self.assertRaisesRegex(azure_broker.BrokerError, "locked"):
+                await self.ask(op="status")
+
+    async def test_another_user_gets_no_answer(self) -> None:
+        self.start(owner=os.getuid() + 1)
+        for operation in ("status", "unlock", "lock"):
+            with self.assertRaises(azure_broker.BrokerUnavailableError):
+                await self.ask(op=operation, tokens=[make_token()])
+
+    async def test_it_ends_without_a_token_and_when_the_token_expires(self) -> None:
+        await asyncio.wait_for(self.start(idle_seconds=0.2), 5)
+        self.listener.close()
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.path = self.path.with_name("second.sock")
+        self.listener.bind(str(self.path))
+        self.listener.listen()
+        now = [time.time()]
+        task = self.start(clock=lambda: now[0])
+        await self.ask(op="unlock", tokens=[make_token()])
+        now[0] += 7200
+        with self.assertRaisesRegex(azure_broker.BrokerError, "locked"):
+            await self.ask(op="call", name="azure_subscriptions", arguments={})
+        await asyncio.wait_for(task, 5)
+
+    def test_it_refuses_the_owners_account_and_root(self) -> None:
+        mine = os.getuid()
+        with self.assertRaises(azure_broker.BrokerError):
+            azure_daemon.check_account(mine)
+        with patch.object(azure_daemon.os, "geteuid", return_value=0), self.assertRaises(azure_broker.BrokerError):
+            azure_daemon.check_account(mine + 1)
+        if mine:
+            azure_daemon.check_account(mine + 1)
+
+
+    async def test_an_agents_request_checks_who_opened_the_socket(self) -> None:
+        received = []
+        server = await asyncio.start_unix_server(lambda reader, _writer: received.append(reader), sock=self.listener)
+        refuse = azure_broker.BrokerUnavailableError("not the service")
+        with patch.object(azure_broker, "_check_mac_service", side_effect=refuse):
+            with self.assertRaisesRegex(azure_broker.BrokerUnavailableError, "not the service"):
+                await self.ask(op="status")
+        await asyncio.sleep(0.05)
+        self.assertEqual(b"", received[0]._buffer)
+        server.close()
+
+
+class MacSetupTests(unittest.TestCase):
+    """The setup's input; its script runs only in the Mac job."""
+
+    def test_the_archive_holds_only_the_service_and_is_repeatable(self) -> None:
+        import io
+        import plistlib
+        import tarfile
+
+        with patch.object(azure_mac, "base_python", return_value=Path("/opt/homebrew/bin/python3")):
+            data = azure_mac.payload(ROOT, 501)
+            self.assertEqual(data, azure_mac.payload(ROOT, 501))
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            names = archive.getnames()
+            definition = plistlib.loads(archive.extractfile("service.plist").read())
+            self.assertTrue(all(entry.isreg() and entry.mode == 0o644 for entry in archive))
+        self.assertEqual(
+            {f"code/src/{name}.py" for name in azure_mac.MODULES}, {n for n in names if n.startswith("code/")}
+        )
+        self.assertFalse([n for n in names if n.startswith("/") or ".." in n.split("/")])
+        for needed in ("run.py", "packages/httpx/__init__.py", "packages/certifi/cacert.pem"):
+            self.assertIn(needed, names)
+        self.assertEqual(azure_broker.MAC_SERVICE_USER, definition["UserName"])
+        listener = definition["Sockets"]["Listener"]
+        self.assertEqual((501, 0o600), (listener["SockPathOwner"], listener["SockPathMode"]))
+
+    def test_the_packed_service_starts_by_itself(self) -> None:
+        import io
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            with tarfile.open(fileobj=io.BytesIO(azure_mac.payload(ROOT, 501))) as archive:
+                archive.extractall(directory, **({"filter": "data"} if sys.version_info >= (3, 12) else {}))
+            command = [str(azure_mac.base_python()), "-I", "-B", f"{directory}/run.py", "--owner", str(os.getuid())]
+            result = subprocess.run(command, cwd="/", env={}, capture_output=True, text=True, check=False)
+        self.assertIn("must run under an account of its own", result.stderr)
+
+    def test_setup_passes_the_expected_digest_and_no_token(self) -> None:
+        import hashlib
+
+        calls: list[list[str]] = []
+
+        def run(command: list[str]) -> int:
+            calls.append(command)
+            self.assertEqual(command[-1], hashlib.sha256(Path(command[-2]).read_bytes()).hexdigest())
+            return 0
+
+        with patch.object(azure_mac, "check_installation") as check, patch.object(azure_mac.os, "getuid", return_value=501):
+            azure_mac.setup(ROOT, run=run)
+            check.assert_called_once_with(ROOT)
+            self.assertEqual(["/usr/bin/sudo", "--", "/bin/sh", "-c"], calls[0][:4])
+            with self.assertRaisesRegex(azure_broker.BrokerError, "not changed completely"):
+                azure_mac.setup(ROOT, run=lambda _command: 1)
+            check.side_effect = azure_broker.BrokerError(-32603, "local changes")
+            with self.assertRaises(azure_broker.BrokerError):
+                azure_mac.setup(ROOT, run=run)
+        self.assertEqual(1, len(calls))
+        with patch.object(azure_mac.os, "getuid", return_value=0), self.assertRaises(azure_broker.BrokerError):
+            azure_mac.remove(run=run)
+
+    def test_the_scripts_refuse_any_other_folder(self) -> None:
+        for script in (azure_mac.SETUP_SCRIPT, azure_mac.REMOVE_SCRIPT):
+            for folder in ("", "/", "/Library", "/Library/Application Support/Agentbot/other"):
+                command = ["/bin/sh", "-c", script, "test", folder, "label", "name", "x", "y"]
+                result = subprocess.run(command, capture_output=True, check=False)
+                self.assertEqual(64, result.returncode, folder)
+
+    def test_an_installed_copy_is_compared_with_this_checkout(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(azure_mac, "INSTALL_PARENT", Path(directory)):
+            self.assertEqual("missing", azure_mac.state(ROOT, 501))
+            installed = azure_mac.install_directory(501)
+            installed.mkdir()
+            (installed / "version").write_text("old\n")
+            self.assertEqual("outdated", azure_mac.state(ROOT, 501))
+            (installed / "version").write_text(hashlib.sha256(azure_mac.payload(ROOT, 501)).hexdigest() + "\n")
+            self.assertEqual("current", azure_mac.state(ROOT, 501))
 
 
 class InstallationCheckTests(unittest.TestCase):
@@ -766,6 +1025,28 @@ class InstallationCheckTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # It would change this test process for good; BrokerProcessTests covers it.
+        protect = patch.object(azure_broker, "protect_token_reader")
+        self.protect = protect.start()
+        self.addCleanup(protect.stop)
+
+    def test_a_reader_that_cannot_be_protected_reads_nothing(self) -> None:
+        self.protect.side_effect = OSError("no protection")
+        with patch.object(azure_broker, "start") as start, patch("src.cli._read_azure_tokens") as read:
+            code, _out, err = self.run_cli("azure", "unlock", "--stdin", stdin=make_token())
+        self.assertEqual((1, "  no protection\n"), (code, err))
+        start.assert_not_called()
+        read.assert_not_called()
+
+    def test_the_service_commands_change_nothing_outside_a_mac(self) -> None:
+        with patch("src.cli.on_mac", return_value=False), patch.object(azure_mac, "_run") as run:
+            for command in ("setup", "remove"):
+                code, out, _err = self.run_cli("azure", command)
+                self.assertEqual(1, code)
+                self.assertIn("only for a Mac", out)
+        run.assert_not_called()
+
     def run_cli(self, *argv: str, stdin: str = "") -> tuple[int, str, str]:
         import contextlib
         import io
@@ -826,6 +1107,23 @@ class CliTests(unittest.TestCase):
 
 @unittest.skipUnless(Path("/proc/self/status").exists(), "needs Linux /proc")
 class BrokerProcessTests(unittest.TestCase):
+    def test_unlock_is_protected_before_it_reads_a_token(self) -> None:
+        reader = subprocess.Popen(
+            [sys.executable, "-B", "-m", "src.cli", "azure", "unlock", "--stdin"],
+            cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while os.stat(f"/proc/{reader.pid}/environ").st_uid != 0 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(0, os.stat(f"/proc/{reader.pid}/environ").st_uid)
+            self.assertIsNone(reader.poll(), "it must still be waiting for the token")
+            limits = Path(f"/proc/{reader.pid}/limits").read_text()
+            self.assertRegex(limits, r"Max core file size +0 +0 ")
+        finally:
+            reader.kill()
+            reader.communicate()
+
     def test_started_broker_is_non_dumpable_and_stops_on_lock(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             os.chmod(directory, 0o700)

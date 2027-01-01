@@ -248,6 +248,9 @@ paste it anywhere or commit it.
   so an unparseable result is Agentbot's fault, not yours, and it says so.
 - **Originals are backed up** to `<name>.agentbot-backup` immediately before
   the replace, and the write itself is atomic.
+- **An agent's own save is kept.** If the CLI saves its settings while Agentbot
+  is merging, Agentbot merges again from the new file. A file that keeps
+  changing is reported and left alone, and a rollback never undoes a later save.
 
 ## What happens when a CLI updates
 

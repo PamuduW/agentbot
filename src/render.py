@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from .antigravity import (
@@ -381,10 +382,32 @@ def _sync_codex_skills(paths: AgentbotPaths) -> None:
         if target.is_symlink() or target.exists():
             if target.resolve() == source.resolve():
                 continue
+            if _is_link_into_missing_store(target):
+                target.unlink()
+                target.symlink_to(source.resolve())
+                continue
             # A different path belongs to the user or another installer. Never
             # replace it merely because this source is currently lock-managed.
             continue
         target.symlink_to(source.resolve())
+
+
+def _is_link_into_missing_store(link: Path) -> bool:
+    """Whether it is Agentbot's link into a skill store that is not here.
+
+    The links name the home folder in full, so a `~/.codex` copied from another
+    machine points into that one.
+    """
+    if not link.is_symlink() or link.exists():
+        return False
+    raw = Path(os.readlink(link))
+    store = raw.parent
+    return (
+        raw.is_absolute()
+        and raw.name == link.name
+        and (store.parent.name, store.name) == (".agents", "skills")
+        and not store.exists()
+    )
 
 
 def _read_repo_overlay(repo_agents: Path | None) -> str | None:

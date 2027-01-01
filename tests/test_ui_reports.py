@@ -687,7 +687,7 @@ class WorkspaceReportTests(unittest.TestCase):
 
     def test_removed_workspace_names_the_path(self):
         record = WorkspaceRecord(
-            path="/tmp/ws",
+            path="/srv/ws",
             kind="git",
             policy_mode="managed",
             profile="default",
@@ -697,7 +697,7 @@ class WorkspaceReportTests(unittest.TestCase):
             last_rendered_at="2026-01-01T00:00:00Z",
         )
         text, _ = _capture(print_workspace_removed, record)
-        self.assertIn("/tmp/ws", text)
+        self.assertIn("/srv/ws", text)
 
 
 class ReconciliationReportTests(unittest.TestCase):

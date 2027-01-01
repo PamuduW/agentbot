@@ -5,6 +5,18 @@
 # (directory / git branch+status / accent) and adds
 # Claude Code session info (model, output style, context usage bar).
 
+# macOS ships Bash 3.2, which cannot run this script, and an app starts its
+# commands without Homebrew on PATH.
+if [[ "$OSTYPE" == darwin* ]]; then
+	brew_bin="${HOMEBREW_PREFIX:-/opt/homebrew}/bin"
+	PATH="$PATH:$brew_bin"
+	if ((BASH_VERSINFO[0] < 5)); then
+		[[ -x "$brew_bin/bash" ]] && exec "$brew_bin/bash" "$0" "$@"
+		printf 'Claude Code\n'
+		exit 0
+	fi
+fi
+
 input=$(cat)
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -109,7 +121,7 @@ format_reset_time() {
 
 	[[ "$epoch" =~ ^[0-9]+$ ]] || return 0
 	formatted=$(date -d "@$epoch" '+%b %-d %H:%M' 2>/dev/null) ||
-		formatted=$(date -u -r "$epoch" '+%b %-d %H:%M' 2>/dev/null) || true
+		formatted=$(date -r "$epoch" '+%b %-d %H:%M' 2>/dev/null) || true
 	printf '%s' "$formatted"
 }
 

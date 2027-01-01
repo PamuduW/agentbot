@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from src.mcp_render import entry_fingerprint
 from src.mcp_service import McpService
 from src.paths import AgentbotPaths
 from src.ui.reports import print_mcp_catalog, print_mcp_status
-from tests.support import run_cli_main
+from tests.support import another_program_saves, run_cli_main
 
 
 def _eligible_selection(service: McpService) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -81,6 +82,37 @@ class McpServiceTests(unittest.TestCase):
         self.assertEqual((), report.items)
         self.assertFalse(report.live)
         self.assertEqual(before, tuple(self.paths.root.parent.rglob("*")))
+
+    def test_a_mac_registers_the_launcher_by_its_full_path(self) -> None:
+        shipped = Path(__file__).resolve().parents[1] / "mcp/catalog.json"
+        self.paths.mcp_catalog_file.write_text(shipped.read_text(encoding="utf-8"), encoding="utf-8")
+        (self.paths.antigravity_home / "antigravity-cli").mkdir(parents=True)
+        launcher = str(self.paths.root.parent / "bin/agentbot")
+        personal = {"mcpServers": {"mine": {"command": "agentbot"}}}
+        claude = self.paths.claude_home.parent / ".claude.json"
+        claude.write_text(json.dumps(personal), encoding="utf-8")
+
+        for mac in (False, True):
+            with self.subTest(mac=mac), patch("src.mcp_service.on_mac", return_value=mac):
+                first = self.service.install_eligible()
+                self.assertTrue(first.applied)
+                self.assertFalse(McpService(self.paths).install_eligible().applied)
+                self.assertEqual({"configured", "not-selected"}, {
+                    item.status for item in self.service.status(config_only=True).items
+                } | {"not-selected"})
+                texts = [path.read_text(encoding="utf-8") for path in (
+                    claude, self.paths.codex_home / "config.toml", self.paths.cursor_home / "mcp.json",
+                    self.paths.antigravity_config / "mcp_config.json",
+                )]
+                for text in texts:
+                    self.assertEqual(mac, json.dumps(launcher) in text)
+                servers = json.loads(texts[0])["mcpServers"]
+                self.assertEqual(personal["mcpServers"]["mine"], servers.pop("mine"))
+                commands = {server["command"] for server in servers.values() if "command" in server}
+                self.assertEqual({launcher if mac else "agentbot"}, commands)
+                self.service.off(*_eligible_selection(self.service), confirmed=True)
+                self.assertEqual(personal, json.loads(claude.read_text(encoding="utf-8")))
+                self.paths.mcp_state_file.unlink()
 
     def test_all_excluded_is_not_an_empty_catalog(self) -> None:
         from src.ui.reports import _mcp_row, _mcp_status_detail
@@ -337,10 +369,28 @@ class McpServiceTests(unittest.TestCase):
         self.assertEqual("warning", item.severity)
         self.assertIn("DOCS_TOKEN", item.detail)
 
+    def test_what_the_agent_saves_during_setup_survives(self) -> None:
+        self.write_catalog()
+        path = self.paths.claude_home.parent / ".claude.json"
+        path.write_text("{}", encoding="utf-8")
+        with another_program_saves(path, '{"theirs": 1}'):
+            self.service.setup(["docs"], ["claude"], confirmed=True)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(1, document["theirs"])
+        self.assertIn("agentbot_docs", document["mcpServers"])
+
+    def test_status_names_a_registration_from_another_home(self) -> None:
+        self.write_catalog()
+        self.service.setup(["docs"], ["claude"], confirmed=True)
+        state = self.service.state_store.load()
+        record = replace(state.managed[0], destination="/home/old/.claude.json")
+        self.service.state_store.replace(replace(state, managed=(record,)))
+        (item,) = [item for item in self.service.status().items if item.client == "claude"]
+        self.assertIn("another home folder; run 'agentbot install'", item.detail)
+
 
 if __name__ == "__main__":
     unittest.main()
-
 
 class McpInstallComponentTests(unittest.TestCase):
     """MCP as an install component, driven by the catalog the way skills are
@@ -452,7 +502,8 @@ class McpInstallComponentTests(unittest.TestCase):
         self.assertNotIn("azure_aks_read", {catalog_id for catalog_id, _ in again.admitted})
         self.assertIn("azure_aks_read", {record.catalog_id for record in self.service.state_store.load().managed})
 
-    def test_installed_antigravity_gets_every_entry_it_can_reach(self) -> None:
+    @patch("src.mcp_service.on_mac", return_value=False)
+    def test_installed_antigravity_gets_every_entry_it_can_reach(self, _on_mac) -> None:
         agy = self.root / ".local" / "bin" / "agy"
         agy.parent.mkdir(parents=True)
         agy.write_text("#!/bin/sh\n", encoding="utf-8")

@@ -8,7 +8,7 @@ from typing import Literal
 
 from .command_runner import CommandRunner
 from .memory import MemoryVaultError
-from .paths import AgentbotPaths
+from .paths import AgentbotPaths, recorded_path
 from .workspace_profiles import (
     WorkspaceProfile,
     load_workspace_profiles,
@@ -196,7 +196,7 @@ class WorkspaceService:
     ) -> WorkspaceReport:
         records = self.store.load()
         if paths:
-            requested = {Path(path).expanduser().resolve(strict=False) for path in paths}
+            requested = {recorded_path(path) for path in paths}
             records_by_path = {Path(record.path): record for record in records}
             selected: list[WorkspaceRecord] = []
             results: list[WorkspaceResult] = []

@@ -81,9 +81,41 @@ class ClipboardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     clipboard.read_source(source, False)
 
-    @patch.object(clipboard, "POWERSHELL", Path(sys.executable))
+    @patch.object(clipboard, "POWERSHELL", Path("/nonexistent/powershell.exe"))
+    @patch.object(clipboard, "on_mac", return_value=False)
     @patch("src.clipboard.subprocess.run")
-    def test_single_static_command_receives_only_stdin_data(self, run):
+    def test_a_missing_clipboard_is_named(self, run, _on_mac):
+        with self.assertRaisesRegex(ValueError, "Use WSL"):
+            clipboard.publish("foo", None)
+        run.assert_not_called()
+
+    # Simulated: only a Mac can prove that osascript accepts the bridge.
+    @patch.object(clipboard, "on_mac", return_value=True)
+    @patch("src.clipboard.subprocess.run")
+    def test_a_mac_gets_both_formats_over_stdin_and_never_powershell(self, run, _on_mac):
+        run.return_value.returncode = 0
+        text = "  $(nonexistent) 🧪\n\tnext  \n"
+        with patch.object(clipboard, "POWERSHELL", Path(sys.executable)):
+            clipboard.publish(text, "<p>🧪</p>")
+        command = run.call_args.args[0]
+        self.assertEqual(["/usr/bin/osascript", "-l", "JavaScript", "-e"], command[:4])
+        self.assertNotIn("nonexistent", " ".join(command))
+        plain, rich = run.call_args.kwargs["input"].splitlines()
+        self.assertEqual(text, base64.b64decode(plain).decode())
+        self.assertEqual('<meta charset="utf-8"><p>🧪</p>', base64.b64decode(rich).decode())
+        clipboard.publish("foo", None)
+        self.assertEqual([base64.b64encode(b"foo"), b""], run.call_args.kwargs["input"].splitlines())
+        run.return_value.returncode = 1
+        with self.assertRaisesRegex(ValueError, "Mac clipboard write failed"):
+            clipboard.publish("foo", None)
+        run.side_effect = subprocess.TimeoutExpired(command, 15)
+        with self.assertRaisesRegex(ValueError, "reach the Mac clipboard"):
+            clipboard.publish("foo", None)
+
+    @patch.object(clipboard, "POWERSHELL", Path(sys.executable))
+    @patch.object(clipboard, "on_mac", return_value=False)
+    @patch("src.clipboard.subprocess.run")
+    def test_single_static_command_receives_only_stdin_data(self, run, _on_mac):
         run.return_value.returncode = 0
         text = "$(nonexistent) 🧪\nnext"
         clipboard.publish(text, "<p>🧪</p>")

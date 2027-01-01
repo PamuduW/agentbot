@@ -3,6 +3,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# The suites are written for Bash 5 and GNU tools. On a Mac this restarts under
+# Homebrew's, the way the product's own entry points do.
+# shellcheck source=scripts/lib/shared_resolve.sh
+source "$ROOT/scripts/lib/shared_resolve.sh"
+dotfiles_shared_require "$ROOT" || exit 1
+# shellcheck source=/dev/null
+source "$DOTFILES_SHARED_LIB/macos_session.sh"
+macos_session_enter "${BASH_SOURCE[0]}" "$@" || exit 1
+
 # Prefer the repository virtualenv so a local run uses the same Ruff and
 # coverage that CI installs. Without this the guards below silently skip both
 # and still report success.
@@ -44,6 +53,9 @@ fi
 # No test sees the real home. One that forgot to isolate itself would
 # otherwise read or write this machine's ~/.config/agentbot, its Git config,
 # or the live memory vault named by AGENTBOT_MEMORY_DIR.
+# The temporary folder is behind a link on a Mac; a real home is not.
+TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+export TMPDIR
 TEST_HOME="$(mktemp -d)"
 trap 'rm -rf "$TEST_HOME"' EXIT
 export HOME="$TEST_HOME/home" XDG_CONFIG_HOME="$TEST_HOME/config"
@@ -51,11 +63,15 @@ export XDG_CACHE_HOME="$TEST_HOME/cache" XDG_DATA_HOME="$TEST_HOME/data"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
 unset AGENTBOT_MEMORY_DIR AGENTBOT_MEMORY_ROOT GIT_CONFIG_GLOBAL
 
+# One failure does not hide the rest: every check runs, and the end lists what
+# failed. Bash ignores `set -e` in a function called this way, so a check that
+# is a function returns its own status.
+failed_checks=()
 run_check() {
 	local label="$1" started=$SECONDS elapsed
 	shift
 	printf '\n==> %s\n' "$label"
-	"$@"
+	"$@" || failed_checks+=("$label")
 	elapsed=$((SECONDS - started))
 	printf '<== %s (%ss)\n' "$label" "$elapsed"
 }
@@ -78,50 +94,41 @@ fi
 if require_tool mypy "Types"; then
 	run_check "Types" mypy
 fi
-# The Python suite in parallel shards, balanced by file size. unittest has no
-# parallel mode of its own; run serially under coverage it was three quarters
-# of the gate. -b keeps a passing test's output out of the log; a failing
-# shard's full output is printed. AGENTBOT_SLOW_TESTS=1 adds the slow lane.
+# The Python suite in parallel, one process per test file, largest first. A free
+# worker takes the next file, so one slow file does not hold up a fixed share.
+# -b keeps a passing test's output out of the log; a failing file's full output
+# is printed. AGENTBOT_SLOW_TESTS=1 adds the slow lane.
 python_unit_tests() {
-	local -a runner=("$@") shards=() pids=() modules=()
-	local jobs shard_dir module slot index=0 status=0
+	local jobs log_dir log status=0
 	jobs="${AGENTBOT_TEST_JOBS:-$(nproc 2>/dev/null || echo 2)}"
 	((jobs > 4)) && jobs=4
-	mapfile -t modules < <(
-		find tests -name 'test_*.py' -printf '%s %p\n' | sort -rn | awk '{print $2}' |
-			sed -e 's|\.py$||' -e 's|/|.|g'
-	)
-	shard_dir="$(mktemp -d)"
-	for ((index = 0; index < jobs; index++)); do shards[index]=''; done
-	index=0
-	# Snake order (0..n-1, then n-1..0) keeps the largest files apart.
-	for module in "${modules[@]}"; do
-		slot=$((index % (2 * jobs)))
-		((slot >= jobs)) && slot=$((2 * jobs - 1 - slot))
-		shards[slot]+="$module "
-		index=$((index + 1))
+	log_dir="$(mktemp -d)"
+	# shellcheck disable=SC2016 # The worker expands these, not this shell.
+	find tests -name 'test_*.py' -exec stat -c '%s %n' {} + | sort -rn | cut -d' ' -f2- |
+		sed -e 's|\.py$||' -e 's|/|.|g' |
+		xargs -P "$jobs" -I '{}' bash -c '
+			log="$1/$2" && shift 2
+			"$@" >"$log.log" 2>&1 || mv -- "$log.log" "$log.failed"
+		' _ "$log_dir" '{}' "$@" -m unittest -b '{}' || status=1
+	for log in "$log_dir"/*.failed; do
+		[[ -e "$log" ]] || continue
+		status=1
+		log="${log##*/}"
+		printf '\n--- %s failed ---\n' "${log%.failed}"
+		cat "$log_dir/$log"
 	done
-	for ((index = 0; index < jobs; index++)); do
-		# shellcheck disable=SC2086 # The shard is a word list of module names.
-		"${runner[@]}" -m unittest -b ${shards[index]} >"$shard_dir/$index.log" 2>&1 &
-		pids[index]=$!
-	done
-	for ((index = 0; index < jobs; index++)); do
-		if ! wait "${pids[index]}"; then
-			status=1
-			printf '\n--- shard %s failed ---\n' "$index"
-			cat "$shard_dir/$index.log"
-		fi
-	done
-	grep -h -E '^(Ran |OK|FAILED)' "$shard_dir"/*.log | sed 's/^/  /'
-	rm -rf "$shard_dir"
+	cat "$log_dir"/* | awk '
+		/^Ran [0-9]+ test/ { files++; tests += $2 }
+		match($0, /skipped=[0-9]+/) { skipped += substr($0, RSTART + 8, RLENGTH - 8) }
+		END { printf "  Ran %d tests in %d files, %d skipped\n", tests, files, skipped }'
+	rm -rf "$log_dir"
 	return "$status"
 }
 
 if require_tool coverage "Coverage"; then
 	coverage erase
 	run_check "Python unit tests with coverage" python_unit_tests coverage run -p
-	coverage combine -q
+	run_check "Coverage data" coverage combine -q
 	run_check "Coverage" coverage report
 else
 	run_check "Python unit tests" python_unit_tests python3
@@ -142,4 +149,9 @@ fi
 run_check "Shared contract" bash "$ROOT/tests/check_shared_contract.sh"
 run_check "Whitespace errors" git diff --check
 
+if ((${#failed_checks[@]} > 0)); then
+	printf '\nFailed Agentbot checks:\n' >&2
+	printf '  %s\n' "${failed_checks[@]}" >&2
+	exit 1
+fi
 printf '\nAll Agentbot checks passed in %ss.\n' "$((SECONDS - total_started))"

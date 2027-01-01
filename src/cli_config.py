@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .atomic_io import write_text_atomic
+from .atomic_io import current_text, retry_if_changed, write_text_atomic
 from .paths import AgentbotPaths
 from .vscode import (
     _end_of_value,
@@ -636,28 +636,32 @@ def apply(paths: AgentbotPaths) -> CliConfigReport:
         return report
 
     originals: dict[Path, str | None] = {}
+    written: dict[Path, str] = {}
+
+    @retry_if_changed
+    def merge(cli: ManagedCli, desired: dict[str, object]) -> None:
+        path = cli.config_path
+        original = path.read_text(encoding="utf-8") if path.is_file() else None
+        merged = _merged_text(cli, original or "", desired)
+        _verify(cli, merged, desired, original or "")
+        # Recorded before the write: the replacement can succeed and the
+        # directory sync after it fail, and that target must still be
+        # rolled back. One that was never changed is skipped below.
+        originals[path], written[path] = original, merged
+        write_text_atomic(path, merged, backup=original is not None, replacing=original or "")
+
     try:
         for cli in managed_clis(paths):
             plan = report.plans[cli.name]
             if plan.error or plan.skipped or plan.is_noop:
                 continue
             desired, _ = read_desired(paths.root, cli)
-            original = (
-                cli.config_path.read_text(encoding="utf-8") if cli.config_path.is_file() else None
-            )
-            merged = _merged_text(cli, original or "", desired)
-            _verify(cli, merged, desired, original or "")
-            # Recorded before the write: the replacement can succeed and the
-            # directory sync after it fail, and that target must still be
-            # rolled back. One that was never changed is skipped below.
-            originals[cli.config_path] = original
-            write_text_atomic(cli.config_path, merged, backup=cli.config_path.is_file())
+            merge(cli, desired)
     except (ValueError, OSError, json.JSONDecodeError, tomllib.TOMLDecodeError) as error:
         restored = []
         for path, original in originals.items():
-            now = path.read_text(encoding="utf-8") if path.is_file() else None
-            if now == original:
-                continue  # never replaced: nothing to undo
+            if current_text(path) != written[path] or written[path] == original:
+                continue  # never replaced, or saved again by its own program
             if original is None:
                 path.unlink(missing_ok=True)
             else:

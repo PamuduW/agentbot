@@ -14,6 +14,18 @@
 #   * Cursor adds `vim.mode` and `worktree.name`, which Claude has no equivalent
 #     for and which are worth showing when present.
 
+# macOS ships Bash 3.2, which cannot run this script, and an app starts its
+# commands without Homebrew on PATH.
+if [[ "$OSTYPE" == darwin* ]]; then
+	brew_bin="${HOMEBREW_PREFIX:-/opt/homebrew}/bin"
+	PATH="$PATH:$brew_bin"
+	if ((BASH_VERSINFO[0] < 5)); then
+		[[ -x "$brew_bin/bash" ]] && exec "$brew_bin/bash" "$0" "$@"
+		printf 'Cursor\n'
+		exit 0
+	fi
+fi
+
 input=$(cat)
 
 if ! command -v jq >/dev/null 2>&1; then

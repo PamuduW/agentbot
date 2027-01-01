@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -98,7 +99,8 @@ def _run(
                 for sig in (signal.SIGTERM, signal.SIGKILL):
                     try:
                         os.killpg(child.pid, sig)
-                    except ProcessLookupError:
+                    # A Mac says "not permitted" when the group has already ended.
+                    except (ProcessLookupError, PermissionError):
                         pass
                 child.wait()
                 if child.stdout is not None:
@@ -143,7 +145,9 @@ class BoostEngine:
             _termination_cleanup(),
             tempfile.TemporaryDirectory(prefix="agentbot-boost-engine-") as temporary,
         ):
-            home = Path(temporary)
+            # Resolved, because a Mac's temporary folder is behind a link and the
+            # worker refuses an output path that has one.
+            home = Path(temporary).resolve()
             env, state = self._profile(home, native.resolve(), auth, terms)
             self._preflight(native.resolve(), home, env)
             ready = _run([str(boost), "insights", "status"], home, env, 15)
@@ -207,7 +211,8 @@ class BoostEngine:
         shim = home / "bin/codex"
         write_text_atomic(
             shim,
-            f"#!{sys.executable}\nimport os,sys\nos.execv({str(sys.executable)!r}, [{str(sys.executable)!r}, {str(worker)!r}, {str(codex)!r}, {str(state)!r}, *sys.argv[1:]])\n",
+            # A shebang cannot name an interpreter whose path has a space.
+            f'#!/bin/sh\nexec {shlex.join([sys.executable, str(worker), str(codex), str(state)])} "$@"\n',
             encoding="utf-8",
         )
         shim.chmod(0o700)

@@ -24,6 +24,9 @@ src/lifecycle.py  src/mcp_service.py
   first thing `install` does; `AGENTBOT_INSTALL_GATE_ONLY=1` stops it right
   after, which is how the component selector asks about the repository before
   anything is selected rather than after.
+- `scripts/lib/program_path.sh` adds `~/bin`, `~/.local/bin` and the default
+  Node.js to the end of `PATH`, so Agentbot finds the same programs when an app
+  starts it as it does from a terminal.
 - `bin/agentbot` resolves `AGENTBOT_HOME` and provides the installed launcher.
 - `src/commands.py` is the command metadata authority used by help and the TUI.
 - `src/cli.py` parses commands, composes services, and owns exit policy.
@@ -56,11 +59,13 @@ src/lifecycle.py  src/mcp_service.py
   rendering to `src/mcp_render.py`, and delegates whole-operation planning,
   backup, rollback, and restore to `src/mcp_reconcile.py`. CLI and menu paths
   call this same service. Updates restore missing owned entries at their
-  recorded destinations, while changed entries or destinations remain conflicts.
+  recorded destinations, while changed entries or destinations remain conflicts;
+  a destination in a home folder that is not on this machine is not one.
   Missing credential references are setup warnings; invalid saved credentials
   remain errors. Admitted remote knowledge overlays run through
   `src/mcp_filter.py`, which refuses descriptor drift before exposing its exact
-  allowlist; a contract names either a fixed HTTPS origin or a fixed local
+  allowlist, and again whenever it reopens a lost connection; starting has the
+  contract's time limit; a contract names either a fixed HTTPS origin or a fixed local
   command (Terraform Registry), and a catalog entry's `requires_executable`
   keeps it out of selection until that binary exists. An `opt_in` entry
   (AKS cluster reads) is eligible but never registered by install or update,

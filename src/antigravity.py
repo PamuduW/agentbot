@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from .atomic_io import write_text_atomic
+from .atomic_io import current_text, retry_if_changed, write_text_atomic
 from .models import DoctorIssue
 from .paths import AgentbotPaths
 from .workspace_render import RenderAction
@@ -47,10 +47,13 @@ def plan_antigravity_skills_config(paths: AgentbotPaths) -> RenderAction:
     return RenderAction(SKILLS_CONFIG_LABEL, kind, content, detail)
 
 
+@retry_if_changed
 def apply_antigravity_skills_config(paths: AgentbotPaths) -> None:
+    destination = antigravity_skills_config_path(paths)
+    before = current_text(destination)
     content, kind, _ = _skills_config_change(paths)
     if kind in {"create", "update"} and content is not None:
-        write_text_atomic(antigravity_skills_config_path(paths), content)
+        write_text_atomic(destination, content, replacing=before)
 
 
 def _skills_config_change(paths: AgentbotPaths) -> tuple[str | None, _Kind, str]:

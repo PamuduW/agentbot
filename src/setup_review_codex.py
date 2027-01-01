@@ -195,7 +195,8 @@ def _preflight(cli: ResolvedCli, isolated: IsolatedReview) -> None:
             try:
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
+                # A Mac says "not permitted" when the group has already ended.
+                except (ProcessLookupError, PermissionError):
                     pass
                 try:
                     process.wait(timeout=5)

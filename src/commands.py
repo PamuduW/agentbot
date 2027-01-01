@@ -324,7 +324,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "azure",
-        "agentbot azure unlock|lock|status",
+        "agentbot azure unlock|lock|status|setup|remove",
         "mutating",
         "Read-only Azure access through a token broker the user starts in their own terminal.",
         (
@@ -336,11 +336,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
             ),
             option("lock", "Stop the broker and forget the token.", "explicit"),
             option("status", "Show whether Azure is unlocked and until when.", "read-only"),
+            option("setup", "On a Mac: install or update the service that holds the tokens (administrator).", "explicit"),
+            option("remove", "On a Mac: remove that service and its hidden account (administrator).", "explicit"),
         ),
         "Tokens are held only in the broker's memory, never on disk, in arguments or in reports.",
         ("agentbot azure status",),
         ("mcp status",),
-        ("azure unlock", "azure lock", "azure status"),
+        ("azure unlock", "azure lock", "azure status", "azure setup", "azure remove"),
     ),
     CommandSpec(
         "memory",
@@ -513,7 +515,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "copy",
         "agentbot copy TARGET [FILE] [--dedent] [--preview]",
         "mutating",
-        "Copy Markdown as rich HTML, source text or an Excel table in WSL.",
+        "Copy Markdown as rich HTML, source text or an Excel table.",
         (
             option(
                 "TARGET",
@@ -524,7 +526,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
             option("--dedent", "Remove common leading indentation.", "off"),
             option("--preview", "Print rendered output without copying.", "off"),
         ),
-        "Replaces the Windows clipboard unless previewing. Never posts the content.",
+        "Replaces the Windows or Mac clipboard unless previewing. Never posts the content.",
         ("agentbot copy jira comment.md", "agentbot copy confluence page.md --preview"),
         ("help",),
         ("copy",),

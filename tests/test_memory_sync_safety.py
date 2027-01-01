@@ -6,6 +6,7 @@ Each test drives the engine on real Git clones from the M1 fleet.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -473,7 +474,14 @@ class CheckoutTreeTests(SafetyTestCase):
         self.assertFalse((self.b / "guide\npart").exists())
 
     def test_checkout_preserves_non_utf8_pathnames(self) -> None:
-        self.check_raw_path(os.fsdecode(b"guide-\xff"))
+        name = os.fsdecode(b"guide-\xff")
+        try:
+            (self.a / name).touch()
+        except OSError as error:
+            if error.errno != errno.EILSEQ:
+                raise
+            self.skipTest("this disk takes only UTF-8 names, as a Mac's does")
+        self.check_raw_path(name)
 
 
 class CrashRecoveryTests(SafetyTestCase):

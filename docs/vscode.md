@@ -9,7 +9,7 @@ agentbot vscode seed     # record the installed extensions into vscode.yaml
 agentbot vscode apply    # install missing extensions, merge owned settings
 ```
 
-Apply installs Windows and WSL extensions in groups of up to eight, using repeated
+Apply installs extensions in groups of up to eight, using repeated
 `--install-extension` flags in one CLI invocation to share startup work. It
 prints the requested names, then shows a short progress message with the host
 and group position. It checks the host's extensions directory to report
@@ -29,6 +29,15 @@ This surface reached the operator only through a Platform submenu until that
 submenu was folded into install and status: a separate menu for three read-and-
 apply surfaces made "is this machine set up?" a question with two answers in two
 places.
+
+## A Mac has one host
+
+There Agentbot manages only the editor on the Mac, under `extensions.mac` and
+`vscode/settings.mac.json`. It reads extensions from `~/.vscode/extensions` and
+settings from `~/Library/Application Support/Code/User/settings.json`, and runs
+the CLI inside `Visual Studio Code.app` in `~/Applications` or `/Applications`,
+not `code` from `PATH`. An editor that was installed but never opened is set up
+too. The rest of this page describes WSL.
 
 ## Two hosts, not one editor
 
@@ -99,6 +108,7 @@ itself, so a block can be pasted straight across:
 vscode/settings.universal.json   # applied to both hosts
 vscode/settings.wsl.json         # overrides, WSL only
 vscode/settings.windows.json     # overrides, Windows only
+vscode/settings.mac.json         # overrides, Mac only
 ```
 
 ```jsonc
@@ -118,7 +128,10 @@ silently write values VS Code does not accept. Extensions stay in
 misread.
 
 `agentbot vscode seed` fills in `extensions` from what is currently installed,
-so an existing setup becomes the baseline. It never seeds `settings`: copying a
+so an existing setup becomes the baseline. What is installed means what the
+default profile has: every profile keeps its extensions in one directory, and
+`extensions.json` there is the default profile's own list. Without a usable
+list, each extension directory counts. It never seeds `settings`: copying a
 settings file wholesale would claim ownership of every key in it, and explicit
 ownership is the point of the manifest.
 
@@ -130,7 +143,7 @@ ownership is the point of the manifest.
   installed, the host is reported unresolvable rather than written to on a coin
   flip.
 - **Write a file it could not read.** An unparseable `settings.json` stops that
-  scope and leaves the file untouched.
+  scope and leaves the file untouched. So does a file that is a symbolic link.
 - **Touch credentials, Settings Sync, profiles, keybindings, or snippets.**
 
 ## How settings are merged
@@ -140,16 +153,20 @@ place and new keys appended. The file is not re-serialised from a parsed object,
 because that would delete every comment the operator wrote and reformat settings
 maintained by hand.
 
-Two shapes matter and are covered by tests, both found by running the merge
+Three shapes matter and are covered by tests, the first two found by running the merge
 against a real `settings.json` rather than a fixture:
 
 - A **trailing comma** before the closing brace is legal JSONC and common in
   hand-written settings. A second one is legal nowhere.
 - **CRLF line endings** on the Windows side. Appending an LF line would leave
   one mixed line in an otherwise consistent file.
+- A **comment after the last setting**. The comma before a new key goes after the
+  value, not after the comment, which would swallow it.
 
 The original is copied to `settings.json.agentbot-backup` immediately before the
-replace, and the write itself is atomic.
+replace, and the write itself is atomic. To undo the last change, put that copy
+back. If the write fails, the original stays, the reason is reported, and
+extensions are still installed.
 
 The managed font-family settings use Ubuntu Sans Mono throughout, including
 editor text, chat, hints, the debug console, notebooks, source control input,

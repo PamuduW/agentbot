@@ -346,7 +346,7 @@ test_link_agentbot_only_replaces_owned_launchers() (
 
 test_one_backend_and_complete_help() {
 	local bin_files output boot_help workspace_help workspaces_help
-	bin_files="$(find "$ROOT/bin" -maxdepth 1 -type f -printf '%f\n' | sort)"
+	bin_files="$(find "$ROOT/bin" -maxdepth 1 -type f -exec basename {} \; | sort)"
 	[[ "$bin_files" == agentbot ]] || return 1
 	output="$(NO_COLOR=1 AGENTBOT_TTY=0 "$AGENTBOT" help)"
 	[[ "$output" == *'AGENTBOT_HOME'* && "$output" == *'GITHUB_TOKEN'* ]] || return 1

@@ -151,3 +151,21 @@ def create_skill(paths: AgentbotPaths, name: str, *, body: str | None = None) ->
     skill.mkdir(parents=True, exist_ok=True)
     (skill / "SKILL.md").write_text(body or f"# {name}\n", encoding="utf-8")
     return skill
+
+
+@contextmanager
+def another_program_saves(path: Path, text: str, *, every_time: bool = False) -> Iterator[None]:
+    """Save ``text`` to ``path`` once Agentbot has read it and is about to replace it."""
+    real, saves = tempfile.mkstemp, 0
+
+    def mkstemp(*args: object, **kwargs: object) -> tuple[int, str]:
+        nonlocal saves
+        if str(kwargs.get("prefix", "")).startswith(f".{path.name}.") and (every_time or not saves):
+            saves += 1
+            path.write_text(text.replace("COUNT", str(saves)), encoding="utf-8")
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    with patch("tempfile.mkstemp", mkstemp):
+        yield
+    if not saves:
+        raise AssertionError(f"nothing was written to {path}")

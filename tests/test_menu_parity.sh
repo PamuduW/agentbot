@@ -385,6 +385,43 @@ nothing at all|
 KEYS
 printf 'ok - the key decoder agrees with menu_read_key on every sequence\n'
 
+# Keys that arrive together: held down, pasted, or delivered late by a busy
+# machine. Each reader must stop where a key ends and leave the next one.
+while IFS='|' read -r label bytes want; do
+	key_file="$key_dir/burst"
+	printf '%b' "$bytes" >"$key_file"
+	read -ra keys <<<"$want"
+	exec {DOTFILES_TTY_IN_FD}<"$key_file"
+	export DOTFILES_TTY_IN_FD
+	in_bash="$(for _ in "${keys[@]}"; do menu_read_key; done | paste -sd ' ')"
+	exec {DOTFILES_TTY_IN_FD}<&-
+	unset DOTFILES_TTY_IN_FD
+	in_python="$(python3 -c "
+import sys
+sys.path.insert(0, '$REPO_DIR')
+from src.ui.menu_select import KeyReader
+reader = KeyReader('$key_file')
+print(*(reader.read_action() for _ in range(${#keys[@]})))
+reader.close()
+")"
+	if [[ "$in_bash" == "$want" && "$in_python" == "$want" ]]; then
+		passed=$((passed + 1))
+	else
+		failed=$((failed + 1))
+		printf 'not ok - keys together, %s: bash %s, python %s\n' "$label" "$in_bash" "$in_python"
+	fi
+done <<'KEYS'
+arrow then space|\e[A |up toggle
+arrow then letter|\e[Bn|down none
+two arrows then enter|\e[B\e[B\n|down down confirm
+application arrow then all|\eOBa|down all
+page down then quit|\e[6~q|page_down cancel
+modified arrow then space|\e[1;5A |ignore toggle
+console F1 then space|\e[[A |ignore toggle
+alt letter then space|\ea |ignore toggle
+KEYS
+printf 'ok - both readers leave the next key to be read\n'
+
 # The redraw height must match too: it is how far up the next frame starts, and
 # an off-by-one draws every frame after the first in the wrong place.
 MENU_SIMPLE_TITLE='Heights'

@@ -43,6 +43,9 @@ def _vscode(paths: AgentbotPaths, runner: CommandRunner, *, apply: bool) -> tupl
         if apply and report.applied:
             return "changes applied", "applied"
         return "changes pending; run `agentbot vscode apply`", "check"
+    if report.hosts and not any(host.available for host in report.hosts.values()):
+        # Nothing was inspected, which is not the same as everything being fine.
+        return "VS Code is not on this machine", "skipped"
     return "extensions and settings current", "ok"
 
 

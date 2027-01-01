@@ -1,4 +1,4 @@
-"""Render source Markdown locally and publish one Windows clipboard data object."""
+"""Render source Markdown locally and publish it to the clipboard in one operation."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+from .host import on_mac
 
 if TYPE_CHECKING:
     from markdown_it.token import Token
@@ -34,6 +36,27 @@ if ($fragment) {
     $data.SetData([Windows.Forms.DataFormats]::Html, $false, $stream)
 }
 [Windows.Forms.Clipboard]::SetDataObject($data, $true, 5, 100)
+"""
+
+OSASCRIPT = Path("/usr/bin/osascript")
+
+# The same two Base64 lines. Nothing is cleared until both are ready to write.
+MAC_BRIDGE = """
+ObjC.import('AppKit');
+function run() {
+    const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+    const lines = $.NSString.alloc.initWithDataEncoding(input, $.NSASCIIStringEncoding).js.split('\\n');
+    const item = $.NSPasteboardItem.alloc.init;
+    const put = (line, type) => {
+        const data = $.NSData.alloc.initWithBase64EncodedStringOptions(line, 0);
+        if (data.isNil() || !item.setDataForType(data, type)) throw new Error('unusable data');
+    };
+    put(lines[0], 'public.utf8-plain-text');
+    if (lines[1]) put(lines[1], 'public.html');
+    const board = $.NSPasteboard.generalPasteboard;
+    board.clearContents;
+    if (!board.writeObjects($([item]))) throw new Error('refused');
+}
 """
 
 
@@ -160,27 +183,35 @@ def render(target: str, text: str) -> tuple[str, str | None]:
 
 
 def publish(text: str, fragment: str | None) -> None:
-    plain = text.replace("\n", "\r\n").encode("utf-8")
-    rich = cf_html(fragment) + b"\0" if fragment else b""
-    payload = base64.b64encode(plain) + b"\n" + base64.b64encode(rich) + b"\n"
-    if not POWERSHELL.is_file():
+    if on_mac():
+        name, reach, access = "Mac", "that you are logged in at its desktop", "clipboard access"
+        command = [str(OSASCRIPT), "-l", "JavaScript", "-e", MAC_BRIDGE]
+        plain = text.encode("utf-8")
+        # Without a declared charset, some Mac editors read the bytes as Latin-1.
+        rich = f'<meta charset="utf-8">{fragment}'.encode() if fragment else b""
+    elif POWERSHELL.is_file():
+        name, reach, access = "Windows", "WSL interop", "PowerShell access"
+        command = [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-STA", "-Command", BRIDGE]
+        plain = text.replace("\n", "\r\n").encode("utf-8")
+        rich = cf_html(fragment) + b"\0" if fragment else b""
+    else:
         raise ValueError(
             "Windows PowerShell unavailable. Use WSL with Windows interop or --preview."
         )
     try:
         result = subprocess.run(
-            [str(POWERSHELL), "-NoProfile", "-NonInteractive", "-STA", "-Command", BRIDGE],
-            input=payload,
+            command,
+            input=base64.b64encode(plain) + b"\n" + base64.b64encode(rich) + b"\n",
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=15,
             check=False,
-            cwd=POWERSHELL.parent,
+            cwd=Path(command[0]).parent,
         )
     except (OSError, subprocess.TimeoutExpired):
-        raise ValueError("Could not reach the Windows clipboard. Check WSL interop.") from None
+        raise ValueError(f"Could not reach the {name} clipboard. Check {reach}.") from None
     if result.returncode:
-        raise ValueError("Windows clipboard write failed. Check PowerShell access and retry.")
+        raise ValueError(f"{name} clipboard write failed. Check {access} and retry.")
 
 
 def copy(target: str, path: Path | None, *, dedent: bool, preview: bool) -> int:

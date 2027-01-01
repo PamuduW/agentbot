@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import statistics
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from src import memory_sync as sync
 from src.memory import MemoryVaultError, scan_secrets, validate
@@ -573,6 +575,33 @@ def _check(
         "sync_calls": len(times),
         "remote_objects": git(fleet.origin, "count-objects", "-v").split("\n")[0],
     }
+
+
+class GitFolderTests(unittest.TestCase):
+    def test_a_kept_answer_never_outlives_its_git_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            vault, tree, link = base / "vault", base / "tree", base / "link"
+            git(base, "init", "-q", str(vault))
+            git(vault, "commit", "-q", "--allow-empty", "-m", "first")
+            git(vault, "worktree", "add", "-q", str(tree))
+            with mock.patch.object(sync, "_git", wraps=sync._git) as asked:
+                for _ in range(3):
+                    self.assertEqual(vault / ".git", sync._git_dir(vault))
+                self.assertEqual(1, asked.call_count)
+                # A worktree's `.git` is a file that can be pointed elsewhere.
+                for _ in range(2):
+                    self.assertEqual(vault / ".git/worktrees/tree", sync._git_dir(tree))
+                self.assertEqual(3, asked.call_count)
+            link.symlink_to(vault)
+            self.assertEqual(vault / ".git", sync._git_dir(link))
+            git(base, "init", "-q", str(base / "other"))
+            link.unlink()
+            link.symlink_to(base / "other")
+            self.assertEqual(base / "other/.git", sync._git_dir(link))
+            shutil.rmtree(vault / ".git")
+            with self.assertRaises(MemoryVaultError):
+                sync._git_dir(vault)
 
 
 class StressPass(unittest.TestCase):

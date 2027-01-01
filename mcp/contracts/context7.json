@@ -2,7 +2,7 @@
   "version": 1,
   "id": "context7",
   "publisher": "Upstash",
-  "reviewed_on": "2026-12-08",
+  "reviewed_on": "2027-01-01",
   "sources": [
     "https://context7.com/docs/resources/all-clients",
     "https://context7.com/docs/overview"
@@ -13,11 +13,11 @@
     "tools": [
       {
         "name": "resolve-library-id",
-        "descriptor_fingerprint": "sha256:fe33c5a3992366527a8a0775c43b29883c3363d46ba634734b12db16c8fe92d2"
+        "descriptor_fingerprint": "sha256:25fe7c3b5c96a50a72a4aa7d2c1928c478a2512c9abec70f68fbc952edd0030e"
       },
       {
         "name": "query-docs",
-        "descriptor_fingerprint": "sha256:9298578c4ef146e0ecf1bfbcb773d6add382d0ffbe5d6f43ceac0667de4accc6"
+        "descriptor_fingerprint": "sha256:9d9a595fbeebb8ee3f69590583fcc875cca9652e818fb6e7ba9ec0754a2c6a27"
       }
     ],
     "timeout_seconds": 60,

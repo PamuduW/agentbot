@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .atomic_io import write_text_atomic
+from .atomic_io import current_text, retry_if_changed, write_text_atomic
 from .models import DoctorIssue
 from .paths import AgentbotPaths
 from .skills_sources import SkillsSourcesError, load_skills_sources
@@ -114,8 +114,10 @@ def inspect_vibewise_hook(paths: AgentbotPaths) -> VibewiseHookState:
     return VibewiseHookState(vibewise_wanted(paths), in_sync, wired)
 
 
+@retry_if_changed
 def _set_entry(settings_path: Path, wanted: bool) -> str:
     """Add or remove only Agentbot's SessionStart entry; return the action."""
+    before = current_text(settings_path)
     data = _read_settings(settings_path)
     hooks = data.get("hooks")
     if hooks is not None and not isinstance(hooks, dict):
@@ -137,7 +139,9 @@ def _set_entry(settings_path: Path, wanted: bool) -> str:
     else:
         data.pop("hooks", None)
     settings_path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(settings_path, json.dumps(data, indent=2) + "\n", backup=True)
+    write_text_atomic(
+        settings_path, json.dumps(data, indent=2) + "\n", backup=True, replacing=before
+    )
     return "updated" if wanted else "removed"
 
 

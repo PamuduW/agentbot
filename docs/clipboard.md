@@ -1,4 +1,4 @@
-# Copy a draft from WSL
+# Copy a formatted draft
 
 Use `agentbot copy` with the original Markdown. A terminal selection can
 include left margins, wrapped lines and box drawing characters. A screenshot
@@ -9,11 +9,14 @@ Confluence, including the table” or “Draft a Jira update and copy only the
 comment”. Review the pasted draft before submitting. Drafting on its own
 leaves the clipboard untouched.
 
+The same command writes the Windows clipboard from WSL and the Mac clipboard
+on a Mac.
+
 In chat, type `jira copy`, `confluence copy` or `conf copy` after the
 answer you want. A second shortcut reuses the same answer and skips the
 copy confirmation. Paste before switching destinations because each copy
 replaces the previous clipboard item. These shortcuts are chat requests.
-In WSL use the command syntax below.
+In a terminal use the command syntax below.
 
 ## From the terminal
 
@@ -25,7 +28,7 @@ agentbot copy excel results.md
 ```
 
 Omit the file or use `-` for piped input. For a synthetic test, run this
-from the Agentbot checkout. The example replaces the Windows clipboard.
+from the Agentbot checkout. The example replaces your clipboard.
 
 ````bash
 ./bin/agentbot copy confluence <<'DRAFT'
@@ -43,9 +46,9 @@ service:
 DRAFT
 ````
 
-Paste with **Ctrl+V** in an empty rich editor paragraph, outside a code block.
+Paste with **Ctrl+V** (**Cmd+V** on a Mac) in an empty rich editor paragraph, outside a code block.
 Check that the table has two columns and three rows and that YAML indentation
-survived. Ctrl+Shift+V often forces plain text. A plain editor receives the
+survived. Ctrl+Shift+V, or Cmd+Shift+V, often forces plain text. A plain editor receives the
 original Markdown. Some receiving editors strip styles or flatten tables.
 If a destination cannot accept a table, ask for a bulleted summary.
 
@@ -71,8 +74,8 @@ apostrophe, including negative numbers. Review cell types before calculating.
   only HTTP(S) links without embedded credentials become active links.
   Text fallback contains the original Markdown, including links and image
   syntax. Only copy approved material. There is no secret scanner.
-- Windows clipboard history, sync and shell or client logging can retain
-  content. Agentbot keeps no clipboard history, reads no existing clipboard
+- Windows clipboard history and sync, clipboard managers, Apple's Universal
+  Clipboard and shell or client logging can retain or share content. Agentbot keeps no clipboard history, reads no existing clipboard
   data and performs no posting or network conversion.
 
 ## Requirements
@@ -83,3 +86,7 @@ Windows Forms and WSL interop. It sends the payload over stdin and publishes
 Unicode text and [CF_HTML](https://learn.microsoft.com/en-us/windows/win32/dataxchg/html-clipboard-format)
 in one operation. If interop is disabled or blocked by a client sandbox, run
 the command in an authorised WSL terminal. Preview also works on Linux.
+
+On a Mac, the system's own `osascript` publishes the text and the HTML in one
+operation, also from stdin. It needs your desktop session, so it can fail over
+SSH or inside a client sandbox. Run the command in a local terminal then.

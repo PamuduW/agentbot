@@ -173,6 +173,21 @@ class WorkspaceStateTests(unittest.TestCase):
         self.assertEqual(record, removed)
         self.assertEqual((), store.load())
 
+    def test_a_workspace_from_another_machine_can_be_listed_and_removed(self) -> None:
+        """macOS answers every `/home/...` path through a link, as this one does."""
+        root = self.root.resolve()
+        (root / "data").mkdir()
+        (root / "home").symlink_to(root / "data")
+        path = root / "home/old/project"
+        record = WorkspaceRecord(
+            path=str(path), kind="git", policy_mode="managed", profile="safe-default",
+            targets=("agents",), enabled=True, last_commit=None, last_rendered_at=None,
+        )
+        store = WorkspaceStore(self.state_file)
+        store.replace((record,))
+        self.assertEqual((record,), store.load())
+        self.assertEqual(record, store.remove(path))
+
     def test_a_stored_retired_target_is_migrated_not_rejected(self) -> None:
         # Dropping a target must not make the whole registry unreadable and take
         # `resync --all` down with it.

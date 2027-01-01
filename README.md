@@ -9,7 +9,9 @@ Use `./install.sh` from a checkout or `agentbot` after installation. Run
 
 ## Requirements
 
-- Bash, Git, Python 3, and `python3-venv`
+- Debian or Ubuntu, usually under WSL2, or an Apple Silicon Mac with Homebrew's
+  Bash, coreutils, flock, Git, grep and Python
+- Bash, Git, Python 3, and on Linux `python3-venv`
 - Node.js, npm, and `npx` for managed skill sources
 - optional `graphify` and `boost` CLIs installed by Dotfiles
 
@@ -141,8 +143,9 @@ in your own terminal (inside WSL when using Windows).
 
    Use an empty or nonexistent destination outside other Git repositories.
    On WSL, keep it on the Linux filesystem, such as `~/agent-memory`, rather
-   than a Windows drive under `/mnt/c`. Setup creates the initial local
-   commit and records the vault location; it does not push.
+   than a Windows drive under `/mnt/c`. On a Mac, keep it out of folders that
+   iCloud Drive syncs, which can include Desktop and Documents. Setup creates
+   the initial local commit and records the vault location; it does not push.
 
 4. Push the initial vault and check its state:
 
@@ -968,8 +971,13 @@ Ownership records live in private mode-`0600` state under
 `${XDG_CONFIG_HOME:-$HOME/.config}/agentbot/mcp.json`. Each operation snapshots
 all selected client files and state under a mode-`0700`
 `backups/mcp/OPERATION_ID/` directory before writing. A failed multi-client
-operation restores every original file; deliberate restore refuses if a
-destination changed afterward.
+operation restores every original file, except one that another program saved in
+the meantime: that file is kept and named in the error. Deliberate restore
+refuses if a destination changed afterward. One operation runs at a time.
+
+Records copied from a machine with another home folder are registered again by
+`agentbot install`, as long as the recorded file does not exist here and the
+entry is still the one Agentbot wrote.
 
 ### Filtered knowledge overlays
 
@@ -1119,7 +1127,8 @@ Graph, activity log, role assignments, Advisor, health and metrics);
 `azure_devops_read` reads repositories, pull requests, pipelines and builds in
 every Azure DevOps organization and project the account can see. Neither can
 change anything. The tokens live only in a broker you start from your own
-terminal, which agents cannot read:
+terminal, which agents cannot read. On a Mac, run `agentbot azure setup` once
+first; it needs an administrator:
 
 ```bash
 az login

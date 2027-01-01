@@ -1,7 +1,9 @@
 import importlib
 import json
 import os
+import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -182,6 +184,21 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':30,'cached_inp
         self.assertNotIn("BOOST_ENGINE_TEST_SECRET", native[0]["env_keys"])
         self.assertEqual(before, self.database.read_bytes())
 
+    def test_works_where_the_temporary_folder_is_a_link_and_paths_have_spaces(self):
+        folder = self.home / "a real folder"
+        folder.mkdir()
+        (self.home / "linked").symlink_to(folder)
+        # A wrapper, not a link: a linked interpreter would lose its own files.
+        python = folder / "python"
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        python.chmod(0o700)
+        with (
+            mock.patch.object(tempfile, "tempdir", str(self.home / "linked")),
+            mock.patch.object(sys, "executable", str(python)),
+        ):
+            result = self.engine().analyze(self.summary, confirmed=True)
+        self.assertIn("Proposed lessons", result.proposal)
+
     def test_failure_retry_oversized_prompt_changed_features_and_secret_output_fail_closed(self):
         for mode in (
             "failure",
@@ -221,7 +238,14 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':30,'cached_inp
             try:
                 state = process.read_text().rsplit(")", 1)[1].split()[0]
             except FileNotFoundError:
-                return
+                if Path("/proc/self").exists():
+                    return
+                # A Mac has no /proc.
+                state = subprocess.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+                ).stdout.strip()[:1]
+                if not state:
+                    return
             if state == "Z":
                 return
             self.assertLess(time.monotonic(), deadline, f"Process {pid} survived shutdown")
@@ -238,6 +262,21 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':30,'cached_inp
         for row in self.records():
             if "pid" in row:
                 self._assert_process_stopped(row["pid"])
+
+    def test_a_group_that_a_mac_reports_as_not_permitted_counts_as_stopped(self):
+        self.mode.write_text("timeout")
+        killpg = os.killpg
+
+        def mac_killpg(group, sig):
+            killpg(group, signal.SIGKILL)
+            if sig == signal.SIGKILL:
+                raise PermissionError(1, "Operation not permitted")
+
+        with (
+            mock.patch("os.killpg", side_effect=mac_killpg),
+            self.assertRaisesRegex(ValueError, "timed out"),
+        ):
+            self.engine(timeout=0.8).analyze(self.summary, confirmed=True)
 
     def test_process_shutdown_assertion_allows_pending_signal_delivery(self):
         with (

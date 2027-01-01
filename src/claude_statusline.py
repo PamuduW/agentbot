@@ -10,7 +10,8 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from .atomic_io import write_text_atomic
+from .atomic_io import current_text, retry_if_changed, write_text_atomic
+from .host import on_mac
 from .models import DoctorIssue
 from .paths import AgentbotPaths
 
@@ -35,6 +36,7 @@ _STATUSLINE_SHELL_WRAPPERS = {
     "/bin/sh",
     "/usr/bin/bash",
     "/usr/bin/sh",
+    "/opt/homebrew/bin/bash",
 }
 
 
@@ -186,7 +188,7 @@ def doctor_claude_statusline(
                 scope="claude-statusline",
                 message=(
                     "jq is not installed; Claude statusline-command.sh requires jq "
-                    "(install with: sudo apt-get install -y jq)"
+                    f"(install with: {'brew install jq' if on_mac() else 'sudo apt-get install -y jq'})"
                 ),
             )
         )
@@ -267,6 +269,7 @@ def _ensure_executable(path: Path) -> None:
     path.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+@retry_if_changed
 def _ensure_statusline_settings(settings_path: Path) -> str:
     """Merge statusLine into settings.json without clobbering unrelated keys."""
     if settings_path.is_symlink():
@@ -275,9 +278,10 @@ def _ensure_statusline_settings(settings_path: Path) -> str:
         raise ValueError(f"claude settings is not a regular file: {settings_path}")
 
     data: dict = {}
+    before = current_text(settings_path)
     if settings_path.is_file():
         try:
-            loaded = json.loads(settings_path.read_text(encoding="utf-8"))
+            loaded = json.loads(before)
         except json.JSONDecodeError as exc:
             raise ValueError(f"claude settings is not valid JSON: {settings_path}") from exc
         if not isinstance(loaded, dict):
@@ -313,6 +317,7 @@ def _ensure_statusline_settings(settings_path: Path) -> str:
         settings_path,
         json.dumps(data, indent=2) + "\n",
         backup=True,
+        replacing=before,
     )
     return "updated"
 
