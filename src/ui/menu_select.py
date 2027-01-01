@@ -163,7 +163,9 @@ def _escape_is_complete(sequence: str) -> bool:
     arrow, or one that a busy machine delivers together with it.
     """
     if sequence[0] == "[":
-        return len(sequence) > 1 and "@" <= sequence[-1] <= "~"
+        # Not another "[": a Linux console sends "[[A" for F1.
+        last = sequence[-1]
+        return last == "~" or (last.isascii() and last.isalpha())
     return sequence[0] != "O" or len(sequence) == 2
 
 
