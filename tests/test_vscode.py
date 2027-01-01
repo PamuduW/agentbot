@@ -156,12 +156,34 @@ class ExtensionPlanTests(unittest.TestCase):
     def test_identifiers_drop_versions_and_platform_suffixes(self) -> None:
         self._install("charliermarsh.ruff-2026.78.0-linux-x64")
         self._install("davidanson.vscode-markdownlint-0.62.1")
-        (self.extensions / "extensions.json").write_text("[]", encoding="utf-8")
+        (self.extensions / ".obsolete").write_text("{}", encoding="utf-8")
 
         self.assertEqual(
             installed_extensions(self._host()),
             ("charliermarsh.ruff", "davidanson.vscode-markdownlint"),
         )
+
+    def test_an_extension_only_another_profile_has_is_missing(self) -> None:
+        """Every profile's extensions share the folder; the list beside them is the default profile's."""
+        for name in ("mine.one-1.0.0", "other.profile-1.0.0"):
+            (self.extensions / name).mkdir()
+        listed = [
+            {"identifier": {"id": "Mine.One"}, "relativeLocation": "mine.one-1.0.0"},
+            {"identifier": {"id": "its.gone"}, "relativeLocation": "its.gone-1.0.0"},
+        ]
+        inventory = self.extensions / "extensions.json"
+        inventory.write_text(json.dumps(listed), encoding="utf-8")
+
+        self.assertEqual(("mine.one",), installed_extensions(self._host()))
+        self.assertEqual(
+            ("its.gone", "other.profile"),
+            plan_extensions(self._host(), ["Mine.One", "other.profile", "its.gone"]).missing,
+        )
+        inventory.write_text("[]", encoding="utf-8")
+        self.assertEqual((), installed_extensions(self._host()))
+        for unusable in ("{", "{}", '[{"identifier": 1}]', "[1]"):
+            inventory.write_text(unusable, encoding="utf-8")
+            self.assertEqual(("mine.one", "other.profile"), installed_extensions(self._host()))
 
     def test_an_unmanaged_extension_is_reported_never_removed(self) -> None:
         """Absence from the manifest is not a request to uninstall."""
@@ -312,6 +334,39 @@ class SettingsMergeTests(unittest.TestCase):
         self.assertNotIn(",,", merged)
         self.assertEqual(json.loads(strip_jsonc(merged)), {"a": 1, "b": 2})
 
+    def test_a_comment_after_the_last_setting_does_not_swallow_the_comma(self) -> None:
+        for text, kept in (
+            ('{\n  "a": 1 // note\n}\n', "// note"),
+            ('{\n  "a": 1, // note\n}\n', "// note"),
+            ('{\n  "a": 1\n  // "b": 3,\n}\n', '// "b": 3,'),
+            ('{\n  "a": 1 /* } */\n}\n', "/* } */"),
+            ('{"a": 1}\n// the end }\n', "// the end }"),
+            ("// nothing set {yet}\n", "// nothing set {yet}"),
+        ):
+            with self.subTest(text=text):
+                self.settings.write_text(text, encoding="utf-8")
+                before, _error = read_settings(self.settings)
+
+                apply_settings(self.settings, {"new": 2})
+
+                self.assertEqual(({**before, "new": 2}, None), read_settings(self.settings))
+                self.assertIn(kept, self.settings.read_text(encoding="utf-8"))
+
+    def test_a_comma_before_a_brace_inside_a_string_is_kept(self) -> None:
+        self.settings.write_text('{"glob": "**/{a,}", "list": [1,],}', encoding="utf-8")
+        self.assertEqual({"glob": "**/{a,}", "list": [1]}, read_settings(self.settings)[0])
+
+    def test_the_last_of_two_entries_for_a_key_is_the_one_replaced(self) -> None:
+        self.settings.write_text('{"a": 1, "a": 2}', encoding="utf-8")
+        apply_settings(self.settings, {"a": 3})
+        self.assertEqual({"a": 3}, read_settings(self.settings)[0])
+
+    def test_a_file_that_is_not_utf8_is_reported_and_left_alone(self) -> None:
+        broken = b'{"a": "\xff"}'
+        self.settings.write_bytes(broken)
+        self.assertIn("cannot read", plan_settings(self.settings, {"b": 1}).unreadable or "")
+        self.assertEqual(broken, self.settings.read_bytes())
+
     def test_appending_matches_the_file_s_line_endings(self) -> None:
         """Settings written on the Windows side are CRLF; appending LF would
         leave one mixed line in a file the operator maintains by hand."""
@@ -373,6 +428,7 @@ class MacHostTests(unittest.TestCase):
             mock.patch.object(vscode_module, "on_mac", return_value=True),
             mock.patch.object(vscode_module, "windows_host", side_effect=AssertionError("probed Windows")),
             mock.patch.object(vscode_module, "wsl_host", side_effect=AssertionError("probed WSL")),
+            mock.patch.object(vscode_module, "MAC_APPLICATIONS", self.applications),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -436,6 +492,116 @@ class MacHostTests(unittest.TestCase):
         self.assertFalse(vscode_module.apply(self.home, self.root, Runner()).has_work)
         self.assertEqual(text, settings.read_text(encoding="utf-8"))
         self.assertEqual(1, len(calls))
+
+    def _declare(self, settings: str = '{"shared": 1}') -> Path:
+        manifest_path(self.root).write_text("version: 1\nextensions:\n  mac:\n  - some.thing\n")
+        source = settings_source(self.root, "universal")
+        source.parent.mkdir(parents=True)
+        source.write_text(settings, encoding="utf-8")
+        return self.home / "Library/Application Support/Code/User/settings.json"
+
+    def _files(self) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(self.home)): path.read_bytes()
+            for path in self.home.rglob("*")
+            if path.is_file()
+        }
+
+    def test_an_app_that_was_never_opened_is_set_up(self) -> None:
+        self._app(self.applications)
+        settings = self._declare()
+        extensions = self.home / ".vscode/extensions"
+        report = vscode_module.preview(self.home, self.root)
+        self.assertEqual(("some.thing",), report.extensions["mac"].missing)
+        self.assertEqual({"shared": 1}, report.settings["mac"].additions)
+        self.assertFalse(self.home.exists())
+
+        class Runner(CommandRunner):
+            def run(self, argv, **_kwargs):
+                (extensions / "some.thing-1.0.0").mkdir(parents=True)
+                return CommandResult(0)
+
+        self.assertEqual((), vscode_module.apply(self.home, self.root, Runner()).failures)
+        self.assertEqual({"shared": 1}, read_settings(settings)[0])
+        self.assertFalse(vscode_module.preview(self.home, self.root).has_work)
+
+    def test_other_profiles_are_never_changed(self) -> None:
+        self._app(self.applications)
+        settings = self._declare()
+        (self.home / ".vscode/extensions/some.thing-1.0.0").mkdir(parents=True)
+        for profile in ("-1a2b3c", "4d5e6f"):
+            folder = settings.parent / "profiles" / profile
+            folder.mkdir(parents=True)
+            (folder / "settings.json").write_text('{"shared": 9}', encoding="utf-8")
+            (folder / "extensions.json").write_text("[]", encoding="utf-8")
+        before = self._files()
+
+        vscode_module.apply(self.home, self.root, CommandRunner())
+
+        after = self._files()
+        self.assertEqual({"shared": 1}, json.loads(after.pop(str(settings.relative_to(self.home)))))
+        self.assertEqual(before, after)
+
+    def test_repeated_previews_write_nothing(self) -> None:
+        self._app(self.applications)
+        settings = self._declare()
+        (self.home / ".vscode/extensions").mkdir(parents=True)
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{\n  "shared": 2, // mine\n}\n', encoding="utf-8")
+        before = self._files()
+        reports = [vscode_module.preview(self.home, self.root) for _ in range(2)]
+        self.assertEqual(reports[0], reports[1])
+        self.assertEqual({"shared": (2, 1)}, reports[0].settings["mac"].changes)
+        self.assertEqual(before, self._files())
+
+    def test_a_failed_write_is_reported_and_the_rest_goes_on(self) -> None:
+        self._app(self.applications)
+        settings = self._declare()
+        extensions = self.home / ".vscode/extensions"
+        extensions.mkdir(parents=True)
+        settings.parent.mkdir(parents=True)
+        original = '{\n  // mine\n  "mine": 1\n}\n'
+        settings.write_text(original, encoding="utf-8")
+
+        class Runner(CommandRunner):
+            def run(self, argv, **_kwargs):
+                (extensions / "some.thing-1.0.0").mkdir(exist_ok=True)
+                return CommandResult(0)
+
+        with mock.patch("src.atomic_io.os.replace", side_effect=OSError(28, "No space left on device")):
+            report = vscode_module.apply(self.home, self.root, Runner())
+        self.assertEqual(1, len(report.failures))
+        self.assertIn("No space left on device", report.failures[0])
+        self.assertEqual({"some.thing": "installed"}, report.installed["mac"])
+        self.assertEqual(original, settings.read_text(encoding="utf-8"))
+        backup = "settings.json.agentbot-backup"
+        self.assertEqual({"settings.json", backup}, {path.name for path in settings.parent.iterdir()})
+
+        # The next run finishes, and the copy it leaves puts everything back.
+        self.assertEqual((), vscode_module.apply(self.home, self.root, Runner()).failures)
+        self.assertEqual({"mine": 1, "shared": 1}, read_settings(settings)[0])
+        (settings.parent / backup).replace(settings)
+        self.assertEqual(original, settings.read_text(encoding="utf-8"))
+
+    def test_settings_kept_behind_a_link_are_reported_not_replaced(self) -> None:
+        self._app(self.applications)
+        settings = self._declare()
+        (self.home / ".vscode/extensions/some.thing-1.0.0").mkdir(parents=True)
+        settings.parent.mkdir(parents=True)
+        own = self.home / "my-settings.json"
+        own.write_text('{"mine": 1}', encoding="utf-8")
+        settings.symlink_to(own)
+        report = vscode_module.apply(self.home, self.root, CommandRunner())
+        self.assertIn("symlink", report.failures[0])
+        self.assertTrue(settings.is_symlink())
+        self.assertEqual('{"mine": 1}', own.read_text(encoding="utf-8"))
+
+    def test_seeding_records_the_mac_and_keeps_the_other_lists(self) -> None:
+        (self.home / ".vscode/extensions/found.here-1.0.0").mkdir(parents=True)
+        manifest_path(self.root).write_text("version: 1\nextensions:\n  windows:\n  - win.one\n")
+        vscode_module.seed_manifest(manifest_path(self.root), vscode_module.resolve_hosts(self.home))
+        manifest = load_manifest(manifest_path(self.root))
+        self.assertEqual({"mac": ("found.here",), "windows": ("win.one",)}, manifest.extensions)
 
     def test_the_shipped_list_has_nothing_that_needs_wsl(self) -> None:
         shipped = load_manifest(manifest_path(Path(__file__).resolve().parents[1])).extensions_for("mac")

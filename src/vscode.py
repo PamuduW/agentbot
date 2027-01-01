@@ -45,10 +45,12 @@ class VSCodeHost:
     extensions_dir: Path
     cli: Path | None
     detail: str
+    # The editor is here although it was never opened, so it has no folders yet.
+    unopened: bool = False
 
     @property
     def available(self) -> bool:
-        return self.extensions_dir.is_dir()
+        return self.unopened or self.extensions_dir.is_dir()
 
 
 @dataclass
@@ -139,12 +141,15 @@ def mac_host(home: Path, applications: Path = MAC_APPLICATIONS) -> VSCodeHost:
     """
     inside = Path("Visual Studio Code.app/Contents/Resources/app/bin/code")
     candidates = (home / "Applications" / inside, applications / inside)
+    cli = next((path for path in candidates if path.is_file()), None)
+    extensions_dir = home / ".vscode" / "extensions"
     return VSCodeHost(
         name="mac",
         settings_path=home / "Library/Application Support/Code/User/settings.json",
-        extensions_dir=home / ".vscode" / "extensions",
-        cli=next((path for path in candidates if path.is_file()), None),
+        extensions_dir=extensions_dir,
+        cli=cli,
         detail=str(home / ".vscode"),
+        unopened=cli is not None and not extensions_dir.is_dir(),
     )
 
 
@@ -180,13 +185,20 @@ def _windows_cli(mount_root: Path, profile: Path) -> Path | None:
 
 
 def installed_extensions(host: VSCodeHost) -> tuple[str, ...]:
-    """Extension ids present in a host's extensions directory.
+    """Extension ids the host's default profile has.
+
+    Every VS Code profile keeps its extensions in the same directory, and the
+    default profile's own list is the `extensions.json` in it. Without a usable
+    list, each directory counts.
 
     Read from disk rather than from `code --list-extensions`: the CLI is slow,
     needs the host to be runnable, and on the Windows side runs through interop.
     """
-    if not host.available:
+    if not host.extensions_dir.is_dir():
         return ()
+    listed = _listed_extensions(host.extensions_dir)
+    if listed is not None:
+        return listed
     identifiers = set()
     for entry in host.extensions_dir.iterdir():
         if not entry.is_dir():
@@ -195,6 +207,24 @@ def installed_extensions(host: VSCodeHost) -> tuple[str, ...]:
         if matched:
             identifiers.add(matched.group("identifier"))
     return tuple(sorted(identifiers))
+
+
+def _listed_extensions(directory: Path) -> tuple[str, ...] | None:
+    try:
+        entries = json.loads((directory / "extensions.json").read_text(encoding="utf-8"))
+        if not isinstance(entries, list):
+            return None
+        return tuple(
+            sorted(
+                {
+                    entry["identifier"]["id"].lower()
+                    for entry in entries
+                    if (directory / entry["relativeLocation"]).is_dir()
+                }
+            )
+        )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 def plan_extensions(host: VSCodeHost, desired: list[str]) -> ExtensionPlan:
@@ -206,7 +236,7 @@ def plan_extensions(host: VSCodeHost, desired: list[str]) -> ExtensionPlan:
     if not host.available:
         return ExtensionPlan(host=host.name, skipped=f"host unavailable ({host.detail})")
     present = set(installed_extensions(host))
-    wanted = {identifier.strip() for identifier in desired if identifier.strip()}
+    wanted = {identifier.strip().lower() for identifier in desired if identifier.strip()}
     return ExtensionPlan(
         host=host.name,
         missing=tuple(sorted(wanted - present)),
@@ -238,10 +268,13 @@ def strip_jsonc(text: str) -> str:
             close = text.find("*/", index + 2)
             index = length if close == -1 else close + 2
             continue
+        if character in "}]":
+            last = next((i for i in reversed(range(len(out))) if not out[i].isspace()), None)
+            if last is not None and out[last] == ",":
+                del out[last]
         out.append(character)
         index += 1
-    without_comments = "".join(out)
-    return re.sub(r",(\s*[}\]])", r"\1", without_comments)
+    return "".join(out)
 
 
 def _end_of_string(text: str, start: int) -> int:
@@ -262,7 +295,7 @@ def read_settings(path: Path) -> tuple[dict, str | None]:
         return {}, None
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         return {}, f"cannot read {path}: {error}"
     stripped = strip_jsonc(raw).strip()
     if not stripped:
@@ -347,7 +380,11 @@ def _render_value(text: str, start: int, value: object) -> str:
 
 
 def _top_level_value_span(text: str, key: str) -> tuple[int, int] | None:
-    """Byte span of a top-level key's value, or None when the key is absent."""
+    """Byte span of a top-level key's value, or None when the key is absent.
+
+    When a key is there twice, the last one is the one that counts.
+    """
+    found = None
     depth = 0
     index = 0
     length = len(text)
@@ -360,7 +397,8 @@ def _top_level_value_span(text: str, key: str) -> tuple[int, int] | None:
                 colon = _skip_to_colon(text, end)
                 if colon is not None and name == key:
                     value_start = _skip_whitespace_and_comments(text, colon + 1)
-                    return value_start, _end_of_value(text, value_start)
+                    found = value_start, _end_of_value(text, value_start)
+                    end = found[1]
             index = end
             continue
         if text.startswith("//", index):
@@ -376,7 +414,7 @@ def _top_level_value_span(text: str, key: str) -> tuple[int, int] | None:
         elif character in "}]":
             depth -= 1
         index += 1
-    return None
+    return found
 
 
 def _skip_to_colon(text: str, index: int) -> int | None:
@@ -456,26 +494,48 @@ def _trim_trailing_space(text: str, start: int, end: int) -> int:
     return end
 
 
+def _object_tail(text: str) -> tuple[int, int] | None:
+    """Where the last thing in the top-level object ends, and its closing brace.
+
+    Comments are skipped: one may follow the last setting or the brace itself,
+    and either may hold a brace or a comma of its own.
+    """
+    depth = 0
+    last = 0
+    index = _skip_whitespace_and_comments(text, 0)
+    while index < len(text):
+        character = text[index]
+        if character in "{[":
+            depth += 1
+        elif character in "}]":
+            depth -= 1
+            if depth == 0:
+                return last, index
+        last = _end_of_string(text, index) if character == '"' else index + 1
+        index = _skip_whitespace_and_comments(text, last)
+    return None
+
+
 def _append_key(text: str, key: str, rendered: str) -> str:
-    close = text.rfind("}")
-    if close == -1:
-        return json.dumps({key: json.loads(rendered)}, indent=2) + "\n"
     # Match the file's own line ending. Settings written on the Windows side
     # are CRLF, and appending LF would leave one mixed line in an otherwise
     # consistent file the operator maintains by hand.
     newline = "\r\n" if "\r\n" in text else "\n"
-    head = text[:close].rstrip()
-    # A trailing comma before the closing brace is legal JSONC and common in
-    # hand-written settings. A second one is legal nowhere, and appending it
-    # broke every real file that had one.
-    separator = "" if head.endswith(("{", ",")) else ","
     # Continuation lines carry the appended key's own indentation, for the same
     # reason a replaced value does: json.dumps indents from column zero, which
     # would leave every nested body and closing brace hanging at the margin.
     first, *rest = rendered.split("\n")
     body = newline.join([first] + ["  " + line for line in rest])
-    entry = f"{separator}{newline}  {json.dumps(key)}: {body}{newline}"
-    return head + entry + text[close:]
+    entry = f"{newline}  {json.dumps(key)}: {body}{newline}"
+    tail = _object_tail(text)
+    if tail is None:
+        return f"{text.rstrip()}{newline}{{{entry}}}{newline}"
+    last, close = tail
+    # A trailing comma before the closing brace is legal JSONC and common in
+    # hand-written settings. A second one is legal nowhere, and appending it
+    # broke every real file that had one.
+    separator = "" if text[last - 1] in "{," else ","
+    return text[:last] + separator + text[last:close].rstrip() + entry + text[close:]
 
 
 @retry_if_changed
@@ -486,6 +546,8 @@ def apply_settings(path: Path, desired: dict[str, object]) -> SettingsPlan:
     if plan.unreadable or plan.is_noop:
         return plan
     merged = merge_settings_text(before if path.is_file() else "{}\n", desired)
+    if json.loads(strip_jsonc(merged)) != {**read_settings(path)[0], **desired}:
+        raise ValueError(f"cannot add the settings to {path} without changing others")
     write_text_atomic(path, merged, backup=True, replacing=before)
     return plan
 
@@ -714,7 +776,7 @@ class VSCodeReport:
 
 def resolve_hosts(home: Path, mount_root: Path = WINDOWS_MOUNT_ROOT) -> dict[str, VSCodeHost]:
     if on_mac():
-        return {"mac": mac_host(home)}
+        return {"mac": mac_host(home, MAC_APPLICATIONS)}
     return {"wsl": wsl_host(home), "windows": windows_host(mount_root)}
 
 
@@ -843,7 +905,13 @@ def apply(
         desired, source_error = desired_settings(root, name)
         if source_error:
             continue
-        report.settings[name] = apply_settings(host.settings_path, desired)
+        try:
+            report.settings[name] = apply_settings(host.settings_path, desired)
+        except (OSError, ValueError) as error:
+            report.settings[name] = SettingsPlan(
+                path=host.settings_path,
+                unreadable=f"settings not written: {error}",
+            )
 
     for name, host in report.hosts.items():
         extension_plan = report.extensions.get(name)
