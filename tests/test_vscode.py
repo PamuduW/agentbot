@@ -14,6 +14,7 @@ from unittest import mock
 
 from src import vscode as vscode_module
 from src.command_runner import CommandResult, CommandRunner
+from src.ui.reports import print_vscode_report
 from src.vscode import (
     VSCodeManifestError,
     apply_settings,
@@ -582,6 +583,20 @@ class MacHostTests(unittest.TestCase):
         self.assertEqual({"mine": 1, "shared": 1}, read_settings(settings)[0])
         (settings.parent / backup).replace(settings)
         self.assertEqual(original, settings.read_text(encoding="utf-8"))
+
+    def test_the_report_says_what_was_done_not_what_is_left(self) -> None:
+        self._app(self.applications)
+        self._declare()
+        (self.home / ".vscode/extensions/some.thing-1.0.0").mkdir(parents=True)
+        for run, said, attention in (
+            (lambda: vscode_module.preview(self.home, self.root), "1 to add, 0 to change", True),
+            (lambda: vscode_module.apply(self.home, self.root, CommandRunner()), "1 added, 0 changed", False),
+        ):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                print_vscode_report(run())
+            self.assertIn(said, output.getvalue())
+            self.assertEqual(attention, "need attention" in output.getvalue())
 
     def test_settings_kept_behind_a_link_are_reported_not_replaced(self) -> None:
         self._app(self.applications)
