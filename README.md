@@ -9,7 +9,9 @@ Use `./install.sh` from a checkout or `agentbot` after installation. Run
 
 ## Requirements
 
-- Bash, Git, Python 3, and `python3-venv`
+- Debian or Ubuntu, usually under WSL2, or an Apple Silicon Mac with Homebrew's
+  Bash, coreutils, flock, Git, grep and Python
+- Bash, Git, Python 3, and on Linux `python3-venv`
 - Node.js, npm, and `npx` for managed skill sources
 - optional `graphify` and `boost` CLIs installed by Dotfiles
 
@@ -1125,7 +1127,8 @@ Graph, activity log, role assignments, Advisor, health and metrics);
 `azure_devops_read` reads repositories, pull requests, pipelines and builds in
 every Azure DevOps organization and project the account can see. Neither can
 change anything. The tokens live only in a broker you start from your own
-terminal, which agents cannot read:
+terminal, which agents cannot read. On a Mac, run `agentbot azure setup` once
+first; it needs an administrator:
 
 ```bash
 az login

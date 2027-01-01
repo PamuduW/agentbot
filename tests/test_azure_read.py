@@ -315,7 +315,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
 
 class SocketTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_caller_is_served_where_it_cannot_be_identified(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, patch.object(azure_broker.sys, "platform", "darwin"):
+        with tempfile.TemporaryDirectory() as directory, patch.object(azure_broker, "peer_uid", return_value=None):
             os.chmod(directory, 0o700)
             path = Path(directory) / "agentbot" / "azure.sock"
             ready = asyncio.Event()
@@ -729,6 +729,7 @@ class DevOpsOrganizationTests(unittest.IsolatedAsyncioTestCase):
             await broker.load_organizations()
         await broker.close()
 
+    @patch.object(azure_broker.sys, "platform", "linux")
     def test_start_reports_a_discovery_failure(self) -> None:
         process = MagicMock()
         process.stdout.readline.return_value = b"error Could not list your Azure DevOps organizations\n"
@@ -802,6 +803,10 @@ class MacDaemonTests(unittest.IsolatedAsyncioTestCase):
     """The Mac's service, with a socket opened here in launchd's place."""
 
     async def asyncSetUp(self) -> None:
+        # On a Mac the client would refuse this socket, which launchd did not open.
+        trusted = patch.object(azure_broker, "_check_mac_service")
+        trusted.start()
+        self.addCleanup(trusted.stop)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "azure.sock"
@@ -899,6 +904,18 @@ class MacDaemonTests(unittest.IsolatedAsyncioTestCase):
             azure_daemon.check_account(mine + 1)
         if mine:
             azure_daemon.check_account(mine + 1)
+
+
+    async def test_an_agents_request_checks_who_opened_the_socket(self) -> None:
+        received = []
+        server = await asyncio.start_unix_server(lambda reader, _writer: received.append(reader), sock=self.listener)
+        refuse = azure_broker.BrokerUnavailableError("not the service")
+        with patch.object(azure_broker, "_check_mac_service", side_effect=refuse):
+            with self.assertRaisesRegex(azure_broker.BrokerUnavailableError, "not the service"):
+                await self.ask(op="status")
+        await asyncio.sleep(0.05)
+        self.assertEqual(b"", received[0]._buffer)
+        server.close()
 
 
 class MacSetupTests(unittest.TestCase):

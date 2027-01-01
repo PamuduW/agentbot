@@ -56,9 +56,10 @@ azure unlock --stdin <"$work/token" | tee "$work/unlock"
 check 'unlocked' "$(grep -c 'Azure unlocked until' "$work/unlock")" 1
 check 'status' "$(azure status | grep -c 'Azure is unlocked until')" 1
 pid="$(service_pid)"
-[[ "$pid" =~ ^[0-9]+$ ]] || {
-	echo "not ok - one service process: '$pid'"; exit 1
-}
+if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+	echo "not ok - one service process: '$pid'"
+	exit 1
+fi
 check 'runs under its own account' "$(ps -o user= -p "$pid" | tr -d ' ')" "$account"
 
 # An agent is a program of the owner. None of these may work without sudo.
@@ -73,7 +74,7 @@ port = ctypes.c_uint32()
 result = libc.task_for_pid(libc.mach_task_self(), int(sys.argv[1]), ctypes.byref(port))
 print("open" if result == 0 and port.value else "refused")
 PY
-"$python" "$work/memory.py" "$$" | sed 's/^/# a program of the same user: /'
+check 'the memory test works, for root' "$(sudo "$python" "$work/memory.py" "$pid")" open
 check 'kernel refuses its memory' "$("$python" "$work/memory.py" "$pid")" refused
 gtimeout 60 lldb --batch -p "$pid" -o 'memory region --all' >"$work/lldb" 2>&1 </dev/null || true
 check 'debugger cannot attach' "$(grep -c 'attach failed' "$work/lldb" | sed 's/^[1-9][0-9]*$/refused/')" refused

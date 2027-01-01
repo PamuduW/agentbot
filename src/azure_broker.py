@@ -567,7 +567,7 @@ async def serve(broker: AzureBroker, path: Path, *, ready: Callable[[], None] | 
                 path.unlink()
 
 
-def _check_mac_service(connection: socket.socket) -> None:
+def _check_mac_service(connection: Any) -> None:
     """On a Mac, send nothing to a socket that launchd or the service did not open."""
     if sys.platform != "darwin":
         return
@@ -613,6 +613,7 @@ async def request(message: Mapping[str, Any], *, path: Path | None = None, timeo
     except (FileNotFoundError, ConnectionRefusedError, asyncio.TimeoutError, OSError) as error:
         raise BrokerUnavailableError(LOCKED_MESSAGE) from error
     try:
+        _check_mac_service(writer.get_extra_info("socket"))
         writer.write(json.dumps(message).encode("utf-8") + b"\n")
         await writer.drain()
         data = await asyncio.wait_for(reader.readline(), timeout=timeout)
